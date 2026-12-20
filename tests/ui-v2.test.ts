@@ -4,8 +4,22 @@ import { liveDeviationDays } from "../src/engine/metrics";
 import { advanceOne, createV2Session, DEFAULT_SEQUENCE_NOTE, startExecution } from "../src/engine/session";
 import { buildPlan } from "../src/engine/takt";
 import { CONFIGS } from "../src/engine/labour";
-import { ACTION_COPY, PATHWAYS, PHASES, WAGON_PRESETS, ZONE_LABEL, FLOOR_LABEL, shortWagonName } from "../src/ui/copy";
+import {
+  ACTION_COPY,
+  CURING_BAR_LABEL,
+  CURING_LEGEND_LABEL,
+  PATHWAYS,
+  PHASES,
+  WAGON_COLOR,
+  WAGON_PRESETS,
+  ZONE_LABEL,
+  FLOOR_LABEL,
+  shortWagonName,
+  trainBarLabel,
+  trainLegendItems,
+} from "../src/ui/copy";
 import { trainLive, trainPlan, zoneMapBalance } from "../src/ui/svg";
+import { createSim } from "../src/engine/simulate";
 import { zoneBalance } from "../src/engine/takt";
 import { CYCLES } from "../src/engine/types";
 
@@ -81,6 +95,33 @@ describe("Takt Sim v2", () => {
     expect(ZONE_LABEL.Tangga).toContain("Tangga");
   });
 
+  it("menandai batang perawatan beton sebagai Rawat dan menjelaskan warnanya di legenda", () => {
+    expect(CURING_BAR_LABEL).toBe("Rawat");
+    expect(shortWagonName("Pengerasan")).toBe("Rawat");
+    expect(trainBarLabel(true, "Pengerasan")).toBe("Rawat");
+    expect(CURING_LEGEND_LABEL).toBe("Perawatan beton (curing)");
+    expect(WAGON_COLOR.cure).toBe("#718096");
+    const legend = trainLegendItems("K4");
+    expect(legend.at(-1)).toEqual({ id: "cure", name: "Perawatan beton (curing)" });
+    expect(legend.map((item) => item.name)).toContain("Perawatan beton (curing)");
+
+    const session = createV2Session("workshop", "P0");
+    const plan = buildPlan(session.params, session.commitments);
+    const train = trainPlan(plan, null, null);
+    expect(train).toContain(">Rawat<");
+    expect(train).not.toContain("Keras");
+
+    const sim = createSim(session.params, session.mode, session.commitments);
+    const live = trainLive(sim, 0, null, null);
+    expect(live).toContain(">Rawat<");
+    expect(live).not.toContain("Keras");
+
+    const app = readFileSync(new URL("../src/ui/app.ts", import.meta.url), "utf8");
+    expect(app).toContain("trainLegendItems");
+    expect(app).toContain("Pengerasan 7 hari tanpa regu");
+    expect(app).not.toContain("Keras");
+  });
+
   it("tidak membocorkan kode internal pada teks yang dilihat pengguna", () => {
     const visible = [
       ...PATHWAYS.flatMap((p) => [p.title, p.blurb]),
@@ -113,23 +154,5 @@ describe("Takt Sim v2", () => {
     expect(deviation).toBeGreaterThanOrEqual(0);
     expect(deviation).not.toBe(-72);
     if (session.sim?.paused) expect(deviation).toBeGreaterThan(0);
-  });
-
-  it("menjelaskan batang perawatan beton pada legend kereta Fase 2 dan Fase 3", () => {
-    const app = readFileSync(new URL("../src/ui/app.ts", import.meta.url), "utf8");
-    expect(app).toContain("Perawatan beton (curing)");
-    expect(app).toContain("Pengerasan 7 hari");
-    expect(app).toContain('WAGON_COLOR[w.id]');
-    expect(app).toContain('id: "cure", name: "Perawatan beton (curing)"');
-    let session = createV2Session("workshop", "P0");
-    session = startExecution({
-      ...session,
-      sequenceNote: DEFAULT_SEQUENCE_NOTE,
-      baselineLocked: true,
-      bufferRecorded: true,
-    });
-    const live = trainLive(session.sim!, 0, null, null);
-    expect(live).toContain("Rawat");
-    expect(live).not.toContain("Keras");
   });
 });

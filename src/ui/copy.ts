@@ -84,6 +84,11 @@ export const WAGON_COLOR: Record<string, string> = {
   buffer: "#a0aec0",
 };
 
+/** Label pendek batang perawatan beton di papan kereta takt. */
+export const CURING_BAR_LABEL = "Rawat";
+/** Keterangan legenda warna abu-abu untuk perawatan beton. */
+export const CURING_LEGEND_LABEL = "Perawatan beton (curing)";
+
 export const ACTION_COPY: Record<
   ActionCode,
   { title: string; summary: string }
@@ -162,8 +167,19 @@ export function shortWagonName(name: string): string {
   if (name.startsWith("Pengecoran")) return "Cor";
   if (name.startsWith("Kolom")) return "Kolom";
   if (name.startsWith("Pelat")) return "Pelat";
-  if (name.startsWith("Pengerasan")) return "Rawat";
+  if (name.startsWith("Pengerasan")) return CURING_BAR_LABEL;
   return name;
+}
+
+export function trainBarLabel(technical: boolean, wagonName: string): string {
+  return technical ? CURING_BAR_LABEL : shortWagonName(wagonName);
+}
+
+export function trainLegendItems(wagonConfig: WagonConfigId): { id: string; name: string }[] {
+  return [
+    ...CONFIGS[wagonConfig].wagons.map((w) => ({ id: w.id, name: w.name })),
+    { id: "cure", name: CURING_LEGEND_LABEL },
+  ];
 }
 
 export function plainText(value: string): string {
