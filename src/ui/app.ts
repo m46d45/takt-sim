@@ -1,5 +1,5 @@
 import { AHSP, crewOf } from "../engine/ahsp";
-import { ACTION_CODES, actionCost, actionDelay, applyAction } from "../engine/control";
+import { ACTION_CODES, applyAction, bufferRemainingOf, previewAction } from "../engine/control";
 import { cellKey, computeQuantities } from "../engine/denah";
 import { curingConflict } from "../engine/gates";
 import { CONFIGS } from "../engine/labour";
@@ -19,16 +19,18 @@ import type { ActionCode, Mode, ReplicationStats, Session, SimState, WagonConfig
 import { CYCLES, ZONES } from "../engine/types";
 import {
   ACTION_COPY,
-  AFFILIATION,
   APP_NAME,
+  APP_SUBTITLE,
   DEFAULT_SEQUENCE_NOTE,
   FLOOR_LABEL,
+  FLOOR3_ZONE_NOTE,
   PATHWAYS,
   PHASES,
   WAGON_COLOR,
   WAGON_PRESETS,
   ZONE_LABEL,
   activityList,
+  ahspUnitLabel,
   escapeHtml,
   floorZoneLabel,
   plainText,
@@ -62,7 +64,14 @@ interface View {
   infoOpen: boolean;
   experimentOpen: boolean;
   qtyOpen: boolean;
+  advancedOpen: boolean;
   replication: ReplicationStats | null;
+}
+
+function reportForExport(session: Session) {
+  const report = buildReport(session);
+  if (session.sim && !session.sim.finished) return { ...report, metrics: null, incomplete: true };
+  return report;
 }
 
 function download(name: string, text: string, type: string): void {
@@ -83,23 +92,34 @@ function phaseFromSession(session: Session, pathway: Pathway): Phase {
   return 1;
 }
 
+function hydrateSim(session: Session): Session {
+  if (!session.sim) return session;
+  if (typeof session.sim.bufferRemaining === "number") return session;
+  return {
+    ...session,
+    sim: { ...session.sim, bufferRemaining: bufferRemainingOf(session.sim, session.params) },
+  };
+}
+
 function loadView(): View {
   try {
     const raw = localStorage.getItem(STORE);
     if (raw) {
       const parsed = JSON.parse(raw) as Persist;
       if (parsed?.session?.params && parsed.session.mode) {
+        const session = hydrateSim(parsed.session);
         return {
-          session: parsed.session,
+          session,
           phase: parsed.phase ?? 1,
-          pathway: parsed.pathway ?? pathwayOf(parsed.session.scenario),
+          pathway: parsed.pathway ?? pathwayOf(session.scenario),
           focusWagon: null,
           selectedId: null,
-          viewTakt: parsed.session.sim?.takt ?? null,
+          viewTakt: session.sim?.takt ?? null,
           playing: false,
           infoOpen: false,
-          experimentOpen: false,
+          experimentOpen: session.mode === "lanjutan",
           qtyOpen: false,
+          advancedOpen: false,
           replication: null,
         };
       }
@@ -119,6 +139,7 @@ function loadView(): View {
     infoOpen: false,
     experimentOpen: false,
     qtyOpen: false,
+    advancedOpen: false,
     replication: null,
   };
 }
@@ -159,7 +180,7 @@ function nextSteps(view: View): string[] {
     }
   }
   if (phase === 3 && !session.sim) steps.push("Kunci rencana di Fase 2, lalu mulai simulasi.");
-  if (phase === 3 && session.sim?.paused) steps.push("Pilih satu kartu pemulihan. Setiap kartu menampilkan jeda dan dampak HOK sebelum diklik.");
+  if (phase === 3 && session.sim?.paused) steps.push("Simulasi dijeda karena ada hambatan. Pilih satu kartu pemulihan di bawah kendali putar.");
   if (phase === 4 && !session.sim) steps.push("Jalankan simulasi lebih dahulu agar laporan punya angka aktual.");
   return steps;
 }
@@ -171,13 +192,21 @@ function phaseDone(view: View, phase: Phase): boolean {
   return Boolean(view.session.sim?.finished);
 }
 
+function sessionDirty(view: View): boolean {
+  const fresh = createV2Session(view.session.mode, scenarioOf(view.pathway));
+  if (view.session.sim && view.pathway !== "gangguan") return true;
+  if (view.session.alternatives.length > 0) return true;
+  if (view.session.sequenceNote.trim().length >= 8 && view.pathway === "penuh") return true;
+  const keys: (keyof Session["params"])[] = ["T", "s_min", "buffer_takt", "wagonConfig", "handover", "g", "d_total", "s2_W", "s2_Z", "s2_T"];
+  return keys.some((key) => view.session.params[key] !== fresh.params[key]);
+}
+
 function header(view: View): string {
   return `
     <header class="top">
       <div class="brand">
-        <p class="kicker">${AFFILIATION}</p>
         <h1>${APP_NAME}</h1>
-        <p class="lede">Rancang kereta kerja, lihat zona menyala, lalu kendalikan hambatan lapangan.</p>
+        <p class="lede">${APP_SUBTITLE}</p>
       </div>
       <div class="top-actions">
         <button class="ghost" data-act="info" id="info-model">Info Model</button>
@@ -213,7 +242,8 @@ function infoModal(): string {
     .map((item) => {
       const key = (Object.keys(AHSP) as (keyof typeof AHSP)[]).find((k) => AHSP[k].kode === item.kode)!;
       const crew = crewOf(key);
-      return `<tr><td>${escapeHtml(item.nama)}</td><td>${escapeHtml(item.satuan)}</td><td>${formatNumber(crew.heads, 2)}</td><td>${formatNumber(crew.output, 2)}</td></tr>`;
+      const unit = item.satuan === "m2" ? "m²" : item.satuan === "m3" ? "m³" : item.satuan;
+      return `<tr><td>${escapeHtml(item.nama)}</td><td>${escapeHtml(unit)}</td><td>${formatNumber(crew.heads, 2)}</td><td>${formatNumber(crew.output, 2)} ${unit}/regu/hari</td></tr>`;
     })
     .join("");
   return `<div class="modal" role="dialog" aria-labelledby="info-title">
@@ -222,7 +252,7 @@ function infoModal(): string {
         <h2 id="info-title">Info Model</h2>
         <button class="ghost" data-act="info">Tutup</button>
       </div>
-      <p>Takt Sim adalah model ajar takt planning dan takt control untuk latihan ICE Center ITB dan IAMKRI. Angka yang dihasilkan membantu memahami aliran kerja, bukan spesifikasi lapangan.</p>
+      <p>Takt Sim adalah model ajar takt planning dan takt control. Angka yang dihasilkan membantu memahami aliran kerja, bukan spesifikasi lapangan.</p>
       <p>Zona adalah stasiun kerja. Wagon atau paket kerja adalah gerbong regu yang berpindah dari zona ke zona. Takt adalah ketukan waktu yang sama agar semua gerbong maju bersama.</p>
       <p>Kuantitas dihitung dari denah contoh rusun tiga lantai. Koefisien tenaga kerja mengikuti AHSP 2026 SE DJBK 47/SE/Dk/2026 Lampiran VI. Satu HOK memakai 7 jam efektif.</p>
       <p>Ruang kerja minimum 2,0 m² per orang, pengerasan beton 7 hari, dan batas pemanfaatan adalah asumsi latihan yang dapat diubah. Pengecoran tetap menjadi gerbong sendiri, diikuti pengerasan tanpa regu.</p>
@@ -270,34 +300,46 @@ function phase1(view: View): string {
             <label>Tenggat pemilik, hari kerja
               <input data-param="d_total" type="number" min="1" step="1" value="${session.params.d_total ?? ""}" placeholder="Kosongkan bila tidak ada" />
             </label>
-            <label>Jumlah paket penyelesaian
-              <input data-param="s2_W" type="number" min="1" value="${session.params.s2_W}" />
-            </label>
-            <label>Jumlah zona penyelesaian
-              <input data-param="s2_Z" type="number" min="1" value="${session.params.s2_Z}" />
-            </label>
-            <label>Durasi takt penyelesaian, hari
-              <input data-param="s2_T" type="number" min="1" value="${session.params.s2_T}" />
-            </label>
             <label>Awal penyelesaian, hari
               <input data-param="s2_start" type="number" min="0" value="${session.params.s2_start}" />
             </label>
           </div>
           <p>Durasi bangunan ${macro.building} hari. Awal minimum penyelesaian hari ${formatNumber(macro.handoverMinStart, 1)}.</p>
           <button class="secondary" data-act="use-handover">Pakai awal minimum serah terima</button>
+          <details class="advanced" ${view.advancedOpen ? "open" : ""}>
+            <summary data-act="toggle-advanced">Pengaturan lanjutan penyelesaian &amp; MEP</summary>
+            <div class="form-grid">
+              <label>Jumlah paket penyelesaian
+                <input data-param="s2_W" type="number" min="1" value="${session.params.s2_W}" />
+              </label>
+              <label>Jumlah zona penyelesaian
+                <input data-param="s2_Z" type="number" min="1" value="${session.params.s2_Z}" />
+              </label>
+              <label>Durasi takt penyelesaian, hari
+                <input data-param="s2_T" type="number" min="1" value="${session.params.s2_T}" />
+              </label>
+            </div>
+          </details>
         </div>
         <div>
           <h2>Peta zona tiga lantai</h2>
           <p class="hint">Hijau berarti beban kerja seimbang. Kuning atau merah berarti zona lebih ringan atau lebih berat dari rata-rata lantai.</p>
+          <p class="hint">${FLOOR3_ZONE_NOTE}</p>
           ${zoneMapBalance(allBalance(session))}
+          <details ${view.qtyOpen ? "open" : ""}>
+            <summary data-act="toggle-qty">Tabel kuantitas dan HOK per zona</summary>
+            <div class="table-wrap"><table><thead><tr><th>Lantai</th><th>Zona</th><th>Luas m²</th><th>Beton m³</th><th>HOK</th></tr></thead><tbody>${rows}</tbody></table></div>
+          </details>
         </div>
       </div>
-      <details ${view.qtyOpen ? "open" : ""}>
-        <summary data-act="toggle-qty">Tabel kuantitas dan HOK per zona</summary>
-        <div class="table-wrap"><table><thead><tr><th>Lantai</th><th>Zona</th><th>Luas m²</th><th>Beton m³</th><th>HOK</th></tr></thead><tbody>${rows}</tbody></table></div>
-      </details>
       <div class="cta-row"><button data-act="goto-2">Lanjut merancang kereta takt</button></div>
     </section>`;
+}
+
+function wagonImpact(id: WagonConfigId): string {
+  if (id === "K4") return "4 gerbong · aliran lebih terbagi";
+  if (id === "K3") return "3 gerbong · bekisting digabung";
+  return "2 gerbong · paket paling gemuk";
 }
 
 function wagonPills(session: Session): string {
@@ -305,11 +347,17 @@ function wagonPills(session: Session): string {
   return WAGON_PRESETS.map((preset) => {
     const wagons = CONFIGS[preset.id].wagons;
     const on = session.params.wagonConfig === preset.id;
-    return `<button class="preset ${on ? "on" : ""}" data-config="${preset.id}">
+    if (!on) {
+      return `<button class="preset compact" data-config="${preset.id}">
+        <strong>${preset.title}</strong>
+        <span>${wagonImpact(preset.id)}</span>
+      </button>`;
+    }
+    return `<button class="preset on" data-config="${preset.id}">
       <strong>${preset.title}</strong>
       ${wagons
         .map((w) => {
-          const crews = on ? plan.crews[w.id] ?? 1 : "–";
+          const crews = plan.crews[w.id] ?? 1;
           return `<span class="pill" style="background:${WAGON_COLOR[w.id]}">${escapeHtml(w.name)} · ${crews} regu<br><small>${escapeHtml(activityList(w.items))}</small></span>`;
         })
         .join("")}
@@ -327,11 +375,12 @@ function inspector(view: View): string {
   const area = view.session.params.geometry.bay_x * (view.session.params.geometry.span_AB + view.session.params.geometry.span_BC);
   const people = (simCell?.n ?? planCell?.n ?? 0) * (simCell?.heads ?? planCell?.heads ?? 0);
   const space = people > 0 ? area / people : area;
+  const start = simCell?.actualStart ?? planCell?.taktStart ?? simCell?.plannedStart ?? 0;
   return `<aside class="inspector">
     <h3>Detail sel</h3>
     <p><strong>${escapeHtml(cell.wagonName)}</strong></p>
     <p>${floorZoneLabel(cell.cycle, cell.zone)}</p>
-    <p>Takt mulai ${("taktStart" in cell ? cell.taktStart : cell.plannedStart) + 1}</p>
+    <p>Takt mulai ${start + 1}${simCell && simCell.actualStart !== null && simCell.actualStart !== simCell.plannedStart ? ` · rencana ${simCell.plannedStart + 1}` : ""}</p>
     <p>Regu ${simCell?.n ?? planCell?.n ?? 0} · orang ${formatNumber(people, 1)}</p>
     <p>Pemanfaatan ${planCell ? formatNumber(planCell.utilization * 100, 1) : "–"} persen</p>
     <p>Ruang per orang ${formatNumber(space, 1)} m²</p>
@@ -357,7 +406,7 @@ function phase2(view: View): string {
       const crew = crewOf(w.items[0]?.startsWith("cor") ? "cor" : w.items[0]?.startsWith("besi") ? "besi_kolbal" : "bekisting");
       return `<label>${escapeHtml(w.name)}
         <input data-commit="${w.id}" type="number" min="0.4" max="1.8" step="0.05" value="${c?.outputFactor ?? 1}" />
-        <small>AHSP ${formatNumber(crew.output, 2)} satuan per regu per hari</small>
+        <small>AHSP ${formatNumber(crew.output, 2)} ${ahspUnitLabel(w.items)}</small>
       </label>`;
     })
     .join("");
@@ -415,11 +464,13 @@ function phase2(view: View): string {
       }
       <div class="legend-row">${legend}</div>
       <div class="workbench">
-        <div class="train-wrap">${trainPlan(plan, view.focusWagon, view.selectedId)}</div>
+        <div class="train-wrap">
+          ${trainPlan(plan, view.focusWagon, view.selectedId)}
+          <h2 class="hist-title">Pekerja per takt</h2>
+          ${alignedHistogram(plan.profile, plan.peak)}
+        </div>
         ${inspector(view)}
       </div>
-      <h2>Pekerja per takt</h2>
-      <div class="train-wrap">${alignedHistogram(plan.profile, plan.peak)}</div>
       <div class="cta-row">
         <button data-act="save-alt">Simpan Alternatif</button>
         <button data-act="lock-start">Kunci Rencana &amp; Mulai Simulasi</button>
@@ -428,11 +479,12 @@ function phase2(view: View): string {
     </section>`;
 }
 
-function liveOnTime(session: Session): number {
-  const cells = session.sim?.cells.filter((c) => !c.technical && c.actualFinish !== null) ?? [];
-  if (cells.length === 0) return 0;
-  const ok = cells.filter((c) => c.actualStart === c.plannedStart && c.actualFinish === c.plannedStart + c.plannedSpan).length;
-  return ok / cells.length;
+function liveOnTime(session: Session): { ratio: number; finished: number; total: number } {
+  const cells = session.sim?.cells.filter((c) => !c.technical) ?? [];
+  const finished = cells.filter((c) => c.actualFinish !== null);
+  if (finished.length === 0) return { ratio: 0, finished: 0, total: cells.length };
+  const ok = finished.filter((c) => c.actualStart === c.plannedStart && c.actualFinish === c.plannedStart + c.plannedSpan).length;
+  return { ratio: ok / finished.length, finished: finished.length, total: cells.length };
 }
 
 function kpiStrip(session: Session): string {
@@ -440,9 +492,10 @@ function kpiStrip(session: Session): string {
   const m = report.metrics;
   if (!m) return "";
   const deviation = session.sim ? liveDeviationDays(session.sim, session.params) : 0;
+  const onTime = liveOnTime(session);
   const cards = [
     ["Deviasi Jadwal", `${formatNumber(deviation, 1)} hari`, "Terhadap rencana awal · 0 hari = sesuai jadwal"],
-    ["Takt Tepat Waktu", `${formatNumber(liveOnTime(session) * 100, 1)}%`, "Selesai sesuai takt rencana"],
+    ["Takt Tepat Waktu", `${formatNumber(onTime.ratio * 100, 1)}%`, `Dari ${onTime.finished} sel ber-regu yang sudah selesai`],
     ["Zona Aktif", formatNumber(m.wip, 0), "Zona yang sedang dikerjakan"],
     ["Total HOK", formatNumber(m.hokUsed, 1), "Hari orang kerja terpakai"],
     ["HOK Tunggu Dihemat", formatNumber(m.hokWaitingSaved, 1), "Dari menahan wagon hilir"],
@@ -457,29 +510,45 @@ function actionCards(session: Session): string {
   const cell = sim?.cells.find((c) => c.id === sim.triggerCellId);
   if (!sim || !cell) return "";
   const dist = sim.disturbances.find((d) => d.cellId === cell.id);
+  const remaining = bufferRemainingOf(sim, session.params);
   const cards = ACTION_CODES.map((code) => {
     const copy = ACTION_COPY[code];
-    const delay = actionDelay(code, session.params);
-    const cost = actionCost(code, session.params, cell.heads, 1);
-    const preview = previewNote(session, code, cell.id);
-    return `<button class="action-card" data-action="${code}">
+    const preview = previewAction(session, code, cell.id);
+    return `<button class="action-card ${preview.disabled ? "blocked" : ""}" data-action="${code}" ${preview.disabled ? "disabled" : ""}>
       <strong>${copy.title}</strong>
       <span>${copy.summary}</span>
-      <small>Jeda ${delay} takt · perkiraan ${formatNumber(cost, 1)} HOK</small>
-      <small>${escapeHtml(preview)}</small>
+      <small>Jeda ${preview.delayTakt} takt · perkiraan ${formatNumber(preview.costHok, 1)} HOK</small>
+      <small class="badge">${escapeHtml(preview.badge)}</small>
+      ${preview.note && preview.note !== copy.summary ? `<small>${escapeHtml(preview.note)}</small>` : ""}
     </button>`;
   }).join("");
-  return `<section class="roadblock">
+  return `<section class="roadblock" id="roadblock">
     <h2>Hambatan lapangan</h2>
+    <p class="pause-why">Simulasi dijeda. Pilih satu kartu pemulihan agar kereta dapat maju lagi.</p>
     <p>${escapeHtml(cell.wagonName)} di ${floorZoneLabel(cell.cycle, cell.zone)} terlambat satu takt.</p>
     <p>${dist ? escapeHtml(plainText(dist.detail)) : "Keterlambatan ini merambat dari sel sebelumnya."}</p>
     <div class="action-grid">${cards}</div>
   </section>`;
 }
 
-function previewNote(session: Session, code: ActionCode, cellId: string): string {
-  const copy = applyAction(session, code, cellId);
-  return copy.sim?.actions.at(-1)?.note ?? ACTION_COPY[code].summary;
+function experimentControls(view: View, compact = false): string {
+  const { session } = view;
+  if (session.mode !== "lanjutan") {
+    return compact ? "" : `<p class="hint">${modeLabel(session.mode)} memakai gangguan tetap agar kelas mudah diikuti.</p>`;
+  }
+  return `<details class="experiment" ${view.experimentOpen ? "open" : ""}>
+    <summary data-act="toggle-exp">Mode Eksperimen · peluang gangguan dan ulangan</summary>
+    <div class="drawer">
+      <p class="hint">Atur parameter ini sebelum memutar simulasi. Perubahan berlaku pada mulai atau ulangi berikutnya.</p>
+      <label>Peluang regu absen <input data-param="p_g1" type="number" min="0" max="1" step="0.05" value="${session.params.p_g1}" /></label>
+      <label>Peluang material terlambat <input data-param="p_g2" type="number" min="0" max="1" step="0.05" value="${session.params.p_g2}" /></label>
+      <label>Peluang perubahan desain <input data-param="p_g3" type="number" min="0" max="1" step="0.05" value="${session.params.p_g3}" /></label>
+      <label>Peluang pekerjaan ulang <input data-param="p_g4" type="number" min="0" max="1" step="0.05" value="${session.params.p_g4}" /></label>
+      <label>Dadu kapasitas <select data-param="use_dice"><option value="1" ${session.params.use_dice ? "selected" : ""}>Aktif</option><option value="0" ${session.params.use_dice ? "selected" : ""}>Tidak aktif</option></select></label>
+      <label>Zona independen <select data-param="zones_independent"><option value="0" ${session.params.zones_independent ? "" : "selected"}>Tidak</option><option value="1" ${session.params.zones_independent ? "selected" : ""}>Ya</option></select></label>
+      <label>Benih undian <input data-param="seed" type="number" step="1" value="${session.params.seed}" /></label>
+    </div>
+  </details>`;
 }
 
 function liveSim(view: View): SimState | null {
@@ -489,16 +558,23 @@ function liveSim(view: View): SimState | null {
 function phase3(view: View): string {
   const sim = liveSim(view);
   if (!sim) {
-    return `<section class="panel"><p>Kunci rencana di Fase 2 untuk membuka papan kendali.</p><button data-act="goto-2">Kembali merancang kereta</button></section>`;
+    return `<section class="panel">
+      ${experimentControls(view)}
+      <p>Kunci rencana di Fase 2 untuk membuka papan kendali.</p>
+      <button data-act="goto-2">Kembali merancang kereta</button>
+    </section>`;
   }
   const takt = view.viewTakt ?? sim.takt;
   const crowd = crowding(view.session);
+  const remaining = bufferRemainingOf(sim, view.session.params);
   return `
     <section class="panel">
       ${kpiStrip(view.session)}
+      ${experimentControls(view, true)}
+      <p class="buffer-quota">Sisa buffer: ${remaining} dari ${view.session.params.buffer_takt} takt</p>
       <div class="playbar">
         <button data-act="step" ${sim.paused || sim.finished ? "disabled" : ""}>+1 Takt</button>
-        <button data-act="play">${view.playing ? "Jeda" : "Putar"}</button>
+        <button data-act="play" ${sim.paused ? "disabled" : ""}>${view.playing ? "Jeda" : "Putar"}</button>
         <button class="secondary" data-act="replay">Ulangi</button>
         <label class="scrub">Linimasa
           <input data-act="scrub" type="range" min="0" max="${sim.takt}" value="${takt}" />
@@ -506,6 +582,7 @@ function phase3(view: View): string {
         </label>
         <button class="ghost" data-act="auto-cascade">${view.session.autoCascade ? "Hentikan lanjut otomatis efek rambat" : "Lanjutkan efek rambat otomatis"}</button>
       </div>
+      ${sim.paused ? actionCards(view.session) : ""}
       <div class="twin">
         <div>
           <h2>Peta zona hidup</h2>
@@ -520,35 +597,85 @@ function phase3(view: View): string {
         </div>
       </div>
       ${inspector(view)}
-      ${sim.paused ? actionCards(view.session) : ""}
       ${sim.finished ? `<div class="cta-row"><button data-act="goto-4">Lihat evaluasi dan laporan</button></div>` : ""}
     </section>`;
+}
+
+function reflectionTakeaways(session: Session): string[] {
+  const sim = session.sim;
+  if (!sim?.finished) return [];
+  const used = sim.actions.filter((a) => a.code === "TK3").length;
+  const saved = sim.hokWaitingSaved;
+  const plan = buildPlan(session.params, session.commitments);
+  const alt = session.alternatives[0];
+  const bufferLine =
+    session.params.buffer_takt <= 0
+      ? "Rencana tidak menyediakan buffer waktu, sehingga keterlambatan harus diserap pengungkit lain atau diterima."
+      : used > 0
+        ? `Buffer waktu terpakai ${used} kali dari kuota ${session.params.buffer_takt} takt. Cadangan itu menahan rambatan ke wagon hilir.`
+        : `Buffer waktu ${session.params.buffer_takt} takt disiapkan, tetapi tidak terpakai pada sesi ini.`;
+  const holdLine =
+    saved > 0
+      ? `Menahan wagon hilir menghemat ${formatNumber(saved, 1)} HOK menunggu.`
+      : "Tidak ada HOK menunggu yang dihemat karena wagon hilir tidak ditahan.";
+  const altLine = alt
+    ? `Dibanding alternatif tersimpan (${alt.summary.D} hari, puncak ${formatNumber(alt.summary.peak, 1)}), rencana terkunci berdurasi ${plan.D} hari dengan puncak ${formatNumber(plan.peak, 1)}.`
+    : `Belum ada alternatif Fase 2 yang disimpan. Rencana terkunci berdurasi ${plan.D} hari dengan puncak ${formatNumber(plan.peak, 1)} pekerja.`;
+  return [bufferLine, holdLine, altLine];
+}
+
+function deltaLabel(actual: number, planned: number, digits = 1): string {
+  const d = actual - planned;
+  const sign = d > 0 ? "+" : "";
+  return `${sign}${formatNumber(d, digits)}`;
+}
+
+function finishedMetrics(session: Session) {
+  if (!session.sim?.finished) return null;
+  return buildReport(session).metrics;
 }
 
 function phase4(view: View): string {
   const { session } = view;
   const plan = buildPlan(session.params, session.commitments);
-  const report = buildReport(session);
-  const m = report.metrics;
+  const report = reportForExport(session);
+  const m = finishedMetrics(session);
+  const finished = Boolean(session.sim?.finished);
   const log = session.sim?.log ?? [];
+  const crewed = session.sim?.cells.filter((c) => !c.technical) ?? [];
+  const onTimeHint = `Penyebut Takt Tepat Waktu adalah seluruh ${crewed.length || plan.cells.filter((c) => !c.technical).length} sel ber-regu pada rencana, termasuk yang belum selesai.`;
   return `
     <section class="panel">
-      <div class="score">
-        <article>
-          <h2>Rencana</h2>
-          <p>Durasi ${plan.D} hari</p>
-          <p>Puncak pekerja ${formatNumber(plan.peak, 1)}</p>
-          <p>Total ${formatNumber(plan.hokTotal, 1)} HOK</p>
-          <p>Pemanfaatan ${formatNumber(plan.utilization * 100, 1)} persen</p>
-        </article>
-        <article>
-          <h2>Aktual</h2>
-          <p>Selesai ${m ? formatNumber(m.finishDay, 0) : "–"} hari</p>
-          <p>Deviasi ${m ? formatNumber(m.deviationDays, 1) : "–"} hari</p>
-          <p>Tepat waktu ${m ? formatNumber(m.onTimeRatio * 100, 1) : "–"} persen</p>
-          <p>Total ${m ? formatNumber(m.hokUsed, 1) : "–"} HOK</p>
-        </article>
+      ${
+        session.sim && !finished
+          ? `<div class="banner warn"><strong>Simulasi belum selesai (berhenti di Takt ${session.sim.takt}).</strong> Hari selesai dan deviasi akhir ditahan sampai kereta selesai, agar angka tidak menyesatkan.</div>`
+          : ""
+      }
+      ${
+        !session.sim
+          ? `<div class="banner warn">Jalankan simulasi lebih dahulu agar laporan punya angka aktual.</div>`
+          : ""
+      }
+      <div class="table-wrap">
+        <table class="compare">
+          <thead><tr><th>Ukuran</th><th>Rencana</th><th>Aktual</th><th>Selisih</th></tr></thead>
+          <tbody>
+            <tr><td>Durasi / hari selesai</td><td>${plan.D} hari</td><td>${finished && m ? `${formatNumber(m.finishDay, 0)} hari` : "–"}</td><td>${finished && m ? `${deltaLabel(m.finishDay, plan.D, 0)} hari` : "–"}</td></tr>
+            <tr><td>Deviasi akhir</td><td>0 hari</td><td>${finished && m ? `${formatNumber(m.deviationDays, 1)} hari` : "–"}</td><td>${finished && m ? `${deltaLabel(m.deviationDays, 0, 1)} hari` : "–"}</td></tr>
+            <tr><td>Puncak pekerja</td><td>${formatNumber(plan.peak, 1)}</td><td>${finished ? formatNumber(plan.peak, 1) : "–"}</td><td>${finished ? "rencana terkunci" : "–"}</td></tr>
+            <tr><td>Total HOK</td><td>${formatNumber(plan.hokTotal, 1)}</td><td>${finished && m ? formatNumber(m.hokUsed, 1) : "–"}</td><td>${finished && m ? deltaLabel(m.hokUsed, plan.hokTotal, 1) : "–"}</td></tr>
+            <tr><td>HOK menunggu dihemat</td><td>0,0</td><td>${finished && m ? formatNumber(m.hokWaitingSaved, 1) : "–"}</td><td>${finished && m ? `+${formatNumber(m.hokWaitingSaved, 1)}` : "–"}</td></tr>
+            <tr><td>Takt tepat waktu</td><td>100%</td><td>${finished && m ? `${formatNumber(m.onTimeRatio * 100, 1)}%` : "–"}</td><td>${finished && m ? `${deltaLabel(m.onTimeRatio * 100, 100, 1)} poin` : "–"}</td></tr>
+            <tr><td>Penyebut tepat waktu</td><td colspan="3">${onTimeHint}</td></tr>
+            <tr><td>Pemanfaatan rencana</td><td>${formatNumber(plan.utilization * 100, 1)}%</td><td colspan="2">Pemanfaatan dihitung dari durasi gerbong terhadap takt.</td></tr>
+          </tbody>
+        </table>
       </div>
+      ${
+        finished
+          ? `<h2>Catatan refleksi</h2><ol class="takeaways">${reflectionTakeaways(session).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol>`
+          : ""
+      }
       <h2>Catatan kejadian</h2>
       <ol class="log">${log.slice(-24).map((line) => `<li>${escapeHtml(plainText(line))}</li>`).join("") || "<li>Belum ada kejadian.</li>"}</ol>
       <h2>Ekspor</h2>
@@ -560,26 +687,13 @@ function phase4(view: View): string {
       <pre id="export-text">${escapeHtml(reportText(report))}</pre>
       ${
         session.mode === "lanjutan"
-          ? `<button data-act="toggle-exp">Pengaturan Eksperimen</button>
+          ? `<h2>Ringkasan replikasi Monte Carlo</h2>
+            <label>Jumlah ulangan <input data-param="replications" type="number" min="1" value="${session.params.replications}" /></label>
+            <button data-act="replicate">Jalankan replikasi</button>
             ${
-              view.experimentOpen
-                ? `<div class="drawer">
-                    <label>Peluang regu absen <input data-param="p_g1" type="number" min="0" max="1" step="0.05" value="${session.params.p_g1}" /></label>
-                    <label>Peluang material terlambat <input data-param="p_g2" type="number" min="0" max="1" step="0.05" value="${session.params.p_g2}" /></label>
-                    <label>Peluang perubahan desain <input data-param="p_g3" type="number" min="0" max="1" step="0.05" value="${session.params.p_g3}" /></label>
-                    <label>Peluang pekerjaan ulang <input data-param="p_g4" type="number" min="0" max="1" step="0.05" value="${session.params.p_g4}" /></label>
-                    <label>Dadu kapasitas <select data-param="use_dice"><option value="1" ${session.params.use_dice ? "selected" : ""}>Aktif</option><option value="0" ${session.params.use_dice ? "selected" : ""}>Tidak aktif</option></select></label>
-                    <label>Zona independen <select data-param="zones_independent"><option value="0" ${session.params.zones_independent ? "" : "selected"}>Tidak</option><option value="1" ${session.params.zones_independent ? "selected" : ""}>Ya</option></select></label>
-                    <label>Benih undian <input data-param="seed" type="number" step="1" value="${session.params.seed}" /></label>
-                    <label>Jumlah ulangan <input data-param="replications" type="number" min="1" value="${session.params.replications}" /></label>
-                    <button data-act="replicate">Jalankan replikasi</button>
-                    ${
-                      view.replication
-                        ? `${rangeBar(view.replication.min, view.replication.mean, view.replication.max)}<p>Rata-rata ${formatNumber(view.replication.mean, 1)} hari. Simpangan ${formatNumber(view.replication.stdev, 2)}.</p>`
-                        : ""
-                    }
-                  </div>`
-                : ""
+              view.replication
+                ? `${rangeBar(view.replication.min, view.replication.mean, view.replication.max)}<p>Rata-rata ${formatNumber(view.replication.mean, 1)} hari. Simpangan ${formatNumber(view.replication.stdev, 2)}.</p>`
+                : `<p class="hint">Jalankan ulangan untuk melihat rentang hari selesai.</p>`
             }`
           : `<p class="hint">${modeLabel(session.mode)} memakai gangguan tetap agar kelas mudah diikuti.</p>`
       }
@@ -595,7 +709,7 @@ function render(root: HTMLElement, view: View): void {
       ${steps.map((s) => `<p class="need">${escapeHtml(s)}</p>`).join("")}
       ${body}
     </main>
-    <footer><p>${APP_NAME} · model ajar takt planning dan takt control.</p></footer>
+    <footer><p>${APP_NAME} · ${APP_SUBTITLE}.</p></footer>
     ${view.infoOpen ? infoModal() : ""}`;
 }
 
@@ -608,6 +722,8 @@ function readNumber(input: HTMLInputElement): number | null {
 function resetPlan(session: Session): Session {
   return { ...session, sim: null, baselineLocked: false };
 }
+
+const EXPERIMENT_KEYS = new Set(["p_g1", "p_g2", "p_g3", "p_g4", "use_dice", "zones_independent", "seed", "replications"]);
 
 export function mountApp(root: HTMLElement | null): void {
   if (!root) return;
@@ -626,10 +742,25 @@ export function mountApp(root: HTMLElement | null): void {
   const paint = () => {
     saveView(view);
     render(root, view);
+    if (view.phase === 3 && view.session.sim?.paused) {
+      document.getElementById("roadblock")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
+    }
   };
 
   const remember = () => {
     if (view.session.sim) snapshots.push(structuredClone(view.session.sim));
+  };
+
+  const switchPathway = (pathway: Pathway) => {
+    stopPlay();
+    view.pathway = pathway;
+    view.session = createV2Session(view.session.mode, scenarioOf(view.pathway));
+    view.phase = phaseFromSession(view.session, view.pathway);
+    view.viewTakt = view.session.sim?.takt ?? null;
+    view.replication = null;
+    snapshots.length = 0;
+    if (view.session.sim) snapshots.push(view.session.sim);
+    paint();
   };
 
   root.addEventListener("click", (event) => {
@@ -642,14 +773,13 @@ export function mountApp(root: HTMLElement | null): void {
     }
     const pathBtn = target.closest<HTMLButtonElement>("[data-path]");
     if (pathBtn?.dataset.path) {
-      stopPlay();
-      view.pathway = pathBtn.dataset.path as Pathway;
-      view.session = createV2Session(view.session.mode, scenarioOf(view.pathway));
-      view.phase = phaseFromSession(view.session, view.pathway);
-      view.viewTakt = view.session.sim?.takt ?? null;
-      snapshots.length = 0;
-      if (view.session.sim) snapshots.push(view.session.sim);
-      paint();
+      const next = pathBtn.dataset.path as Pathway;
+      if (next === view.pathway) return;
+      if (sessionDirty(view)) {
+        const ok = window.confirm("Mengganti jalur latihan akan mengatur ulang parameter dan simulasi sesi ini. Lanjutkan?");
+        if (!ok) return;
+      }
+      switchPathway(next);
       return;
     }
     const inspect = target.closest<HTMLButtonElement>("[data-inspect]");
@@ -696,6 +826,7 @@ export function mountApp(root: HTMLElement | null): void {
     }
     const action = target.closest<HTMLButtonElement>("[data-action]");
     if (action?.dataset.action && view.session.sim?.triggerCellId) {
+      if (action.disabled) return;
       view.session = applyAction(view.session, action.dataset.action as ActionCode, view.session.sim.triggerCellId);
       remember();
       view.viewTakt = view.session.sim?.takt ?? null;
@@ -719,6 +850,7 @@ export function mountApp(root: HTMLElement | null): void {
     if (act === "goto-2") view.phase = 2;
     if (act === "goto-4") view.phase = 4;
     if (act === "toggle-qty") view.qtyOpen = !view.qtyOpen;
+    if (act === "toggle-advanced") view.advancedOpen = !view.advancedOpen;
     if (act === "toggle-exp") view.experimentOpen = !view.experimentOpen;
     if (act === "save-alt") view.session = makeAlternative(view.session, `Alternatif ${view.session.alternatives.length + 1}`);
     if (act === "lock-start") {
@@ -766,9 +898,9 @@ export function mountApp(root: HTMLElement | null): void {
       view.viewTakt = 0;
     }
     if (act === "auto-cascade") view.session = setAutoCascade(view.session, !view.session.autoCascade);
-    if (act === "copy-text") navigator.clipboard?.writeText(reportText(buildReport(view.session))).catch(() => undefined);
-    if (act === "download-text") download("takt-sim-hasil.txt", reportText(buildReport(view.session)), "text/plain");
-    if (act === "download-csv") download("takt-sim-hasil.csv", reportCsv(buildReport(view.session)), "text/csv");
+    if (act === "copy-text") navigator.clipboard?.writeText(reportText(reportForExport(view.session))).catch(() => undefined);
+    if (act === "download-text") download("takt-sim-hasil.txt", reportText(reportForExport(view.session)), "text/plain");
+    if (act === "download-csv") download("takt-sim-hasil.csv", reportCsv(reportForExport(view.session)), "text/csv");
     if (act === "replicate") {
       view.replication = runReplication(view.session.params, "lanjutan", view.session.commitments, Math.max(1, view.session.params.replications));
     }
@@ -781,6 +913,7 @@ export function mountApp(root: HTMLElement | null): void {
       stopPlay();
       view.session = createV2Session(target.value as Mode, scenarioOf(view.pathway));
       view.phase = phaseFromSession(view.session, view.pathway);
+      view.experimentOpen = view.session.mode === "lanjutan";
       paint();
       return;
     }
@@ -821,7 +954,11 @@ export function mountApp(root: HTMLElement | null): void {
       const n = readNumber(target as HTMLInputElement);
       if (n !== null) (params as unknown as Record<string, number>)[key] = n;
     }
-    view.session = resetPlan({ ...view.session, params, bufferRecorded: true });
+    if (EXPERIMENT_KEYS.has(key) && view.session.sim) {
+      view.session = { ...view.session, params };
+    } else {
+      view.session = resetPlan({ ...view.session, params, bufferRecorded: true });
+    }
     paint();
   });
 

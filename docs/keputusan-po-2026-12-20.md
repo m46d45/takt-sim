@@ -11,4 +11,4 @@ Sumber: instruksi pembangunan Takt Sim v1 dan berkas unggahan blueprint v3.
 
 ## Identitas
 
-Nama aplikasi adalah Takt Sim. Baris afiliasi adalah ICE Center ITB. Tidak ada logo kelembagaan.
+Nama aplikasi adalah Takt Sim. Tidak ada logo kelembagaan. Baris afiliasi lembaga pada layar dan ekspor dihapus pada 20 Desember 2026; lihat `docs/poles-sembilan-item-2026-12-20.md`.

@@ -349,6 +349,7 @@ export interface SimState {
   resolvedTriggers: string[];
   simplifiedSequence: boolean;
   autoCascade: boolean;
+  bufferRemaining: number;
 }
 
 export interface MetricBundle {

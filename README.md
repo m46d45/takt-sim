@@ -1,6 +1,6 @@
 # Takt Sim v2
 
-Takt Sim v2 adalah aplikasi web visual untuk latihan takt planning dan takt control ICE Center ITB / IAMKRI. Kasus rusun tiga lantai terbuka langsung saat aplikasi dibuka.
+Takt Sim adalah simulator perencanaan dan pengendalian takt. Kasus rusun tiga lantai terbuka langsung saat aplikasi dibuka.
 
 ## Menjalankan
 
