@@ -158,7 +158,7 @@ export function trainPlan(
           const selected = selectedId === cell.id;
           return `<button class="train-cell ${cell.technical ? "hatch" : ""} ${dim ? "dim" : ""} ${selected ? "selected" : ""}"
             style="grid-row:${currentRow}; grid-column:${cell.taktStart + 2} / span ${cell.taktSpan}; background:${color}"
-            data-inspect="${cell.id}" title="${escapeHtml(cell.wagonName)}">${escapeHtml(cell.technical ? "Keras" : shortWagonName(cell.wagonName))}</button>`;
+            data-inspect="${cell.id}" title="${escapeHtml(cell.wagonName)}">${escapeHtml(cell.technical ? "Rawat" : shortWagonName(cell.wagonName))}</button>`;
         })
         .join("");
       return `<div class="train-label" style="grid-row:${currentRow}; grid-column:1">${FLOOR_LABEL[cycle]} · ${ZONE_SHORT[zone]}</div>${bars}`;
@@ -197,7 +197,7 @@ export function trainLive(
           const dim = focusWagon && cell.wagonId !== focusWagon;
           return `<button class="train-cell ${cell.technical ? "hatch" : ""} ${done ? "done" : ""} ${active ? "active" : ""} ${late ? "late" : ""} ${cascade ? "cascade" : ""} ${dim ? "dim" : ""} ${selectedId === cell.id ? "selected" : ""}"
             style="grid-row:${currentRow}; grid-column:${cell.plannedStart + 2} / span ${cell.plannedSpan}; background:${color}"
-            data-inspect="${cell.id}">${done ? "✓" : escapeHtml(cell.technical ? "Keras" : shortWagonName(cell.wagonName))}</button>`;
+            data-inspect="${cell.id}">${done ? "✓" : escapeHtml(cell.technical ? "Rawat" : shortWagonName(cell.wagonName))}</button>`;
         })
         .join("");
       return `<div class="train-label" style="grid-row:${currentRow}; grid-column:1">${FLOOR_LABEL[cycle]} · ${ZONE_SHORT[zone]}</div>${bars}`;

@@ -162,7 +162,7 @@ export function shortWagonName(name: string): string {
   if (name.startsWith("Pengecoran")) return "Cor";
   if (name.startsWith("Kolom")) return "Kolom";
   if (name.startsWith("Pelat")) return "Pelat";
-  if (name.startsWith("Pengerasan")) return "Keras";
+  if (name.startsWith("Pengerasan")) return "Rawat";
   return name;
 }
 

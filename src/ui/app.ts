@@ -338,21 +338,27 @@ function inspector(view: View): string {
   </aside>`;
 }
 
+function trainLegend(config: WagonConfigId, focusWagon: string | null, includePengerasan: boolean): string {
+  const items = [
+    ...CONFIGS[config].wagons.map((w) => ({ id: w.id, name: w.name })),
+    ...(includePengerasan ? [{ id: "cure", name: "Pengerasan 7 hari" }] : []),
+    { id: "cure", name: "Perawatan beton (curing)" },
+  ];
+  return items
+    .map(
+      (w) =>
+        `<button class="legend ${focusWagon === w.id ? "on" : ""}" data-focus="${w.id}" style="--c:${WAGON_COLOR[w.id]}"><i></i>${escapeHtml(w.name)}</button>`,
+    )
+    .join("");
+}
+
 function phase2(view: View): string {
   const { session } = view;
   const plan = buildPlan(session.params, session.commitments);
   const crowd = crowding(session);
   const shortest = minTakt(session.params);
   const curing = curingConflict(session);
-  const legend = [
-    ...CONFIGS[session.params.wagonConfig].wagons.map((w) => ({ id: w.id, name: w.name })),
-    { id: "cure", name: "Pengerasan 7 hari" },
-  ]
-    .map(
-      (w) =>
-        `<button class="legend ${view.focusWagon === w.id ? "on" : ""}" data-focus="${w.id}" style="--c:${WAGON_COLOR[w.id]}"><i></i>${escapeHtml(w.name)}</button>`,
-    )
-    .join("");
+  const legend = trainLegend(session.params.wagonConfig, view.focusWagon, true);
   const factors = CONFIGS[session.params.wagonConfig].wagons
     .map((w) => {
       const c = session.commitments[w.id];
@@ -515,9 +521,7 @@ function phase3(view: View): string {
         </div>
         <div>
           <h2>Kereta takt 15 zona</h2>
-          <div class="legend-row">${CONFIGS[view.session.params.wagonConfig].wagons
-            .map((w) => `<button class="legend ${view.focusWagon === w.id ? "on" : ""}" data-focus="${w.id}" style="--c:${WAGON_COLOR[w.id]}"><i></i>${escapeHtml(w.name)}</button>`)
-            .join("")}</div>
+          <div class="legend-row">${trainLegend(view.session.params.wagonConfig, view.focusWagon, false)}</div>
           <div class="train-wrap">${trainLive(sim, takt, view.focusWagon, view.selectedId)}</div>
         </div>
       </div>

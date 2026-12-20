@@ -4,8 +4,8 @@ import { liveDeviationDays } from "../src/engine/metrics";
 import { advanceOne, createV2Session, DEFAULT_SEQUENCE_NOTE, startExecution } from "../src/engine/session";
 import { buildPlan } from "../src/engine/takt";
 import { CONFIGS } from "../src/engine/labour";
-import { ACTION_COPY, PATHWAYS, PHASES, WAGON_PRESETS, ZONE_LABEL, FLOOR_LABEL } from "../src/ui/copy";
-import { trainPlan, zoneMapBalance } from "../src/ui/svg";
+import { ACTION_COPY, PATHWAYS, PHASES, WAGON_PRESETS, ZONE_LABEL, FLOOR_LABEL, shortWagonName } from "../src/ui/copy";
+import { trainLive, trainPlan, zoneMapBalance } from "../src/ui/svg";
 import { zoneBalance } from "../src/engine/takt";
 import { CYCLES } from "../src/engine/types";
 
@@ -58,6 +58,9 @@ describe("Takt Sim v2", () => {
     expect(train).toContain('grid-column:1');
     expect(train).toContain('grid-row:2');
     expect(train).toContain('grid-row:16');
+    expect(train).toContain("Rawat");
+    expect(train).not.toContain("Keras");
+    expect(shortWagonName("Pengerasan")).toBe("Rawat");
     const rows = CYCLES.flatMap((cycle) => zoneBalance(session.params, cycle));
     const map = zoneMapBalance(rows);
     expect(map).toContain("HOK");
@@ -110,5 +113,23 @@ describe("Takt Sim v2", () => {
     expect(deviation).toBeGreaterThanOrEqual(0);
     expect(deviation).not.toBe(-72);
     if (session.sim?.paused) expect(deviation).toBeGreaterThan(0);
+  });
+
+  it("menjelaskan batang perawatan beton pada legend kereta Fase 2 dan Fase 3", () => {
+    const app = readFileSync(new URL("../src/ui/app.ts", import.meta.url), "utf8");
+    expect(app).toContain("Perawatan beton (curing)");
+    expect(app).toContain("Pengerasan 7 hari");
+    expect(app).toContain('WAGON_COLOR[w.id]');
+    expect(app).toContain('id: "cure", name: "Perawatan beton (curing)"');
+    let session = createV2Session("workshop", "P0");
+    session = startExecution({
+      ...session,
+      sequenceNote: DEFAULT_SEQUENCE_NOTE,
+      baselineLocked: true,
+      bufferRecorded: true,
+    });
+    const live = trainLive(session.sim!, 0, null, null);
+    expect(live).toContain("Rawat");
+    expect(live).not.toContain("Keras");
   });
 });
