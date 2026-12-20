@@ -72,6 +72,9 @@ describe("Takt Sim v2", () => {
     expect(train).toContain('grid-column:1');
     expect(train).toContain('grid-row:2');
     expect(train).toContain('grid-row:16');
+    expect(train).toContain("Rawat");
+    expect(train).not.toContain("Keras");
+    expect(shortWagonName("Pengerasan")).toBe("Rawat");
     const rows = CYCLES.flatMap((cycle) => zoneBalance(session.params, cycle));
     const map = zoneMapBalance(rows);
     expect(map).toContain("HOK");
