@@ -6,6 +6,13 @@ import { buildPlan } from "./takt";
 import { defaultParams } from "./defaults";
 import type { Commitment, Mode, Params, ScenarioId, Session, WagonConfigId } from "./types";
 
+export const DEFAULT_ZONE_NOTE =
+  "Zona tangga lebih berat dan zona tengah lebih ringan. Penyimpangan diterima untuk latihan takt.";
+export const DEFAULT_WAGON_NOTE =
+  "Pengecoran selesai lebih cepat dari satu takt karena volume beton kecil. Pemanfaatan rendah diterima untuk latihan.";
+export const DEFAULT_SEQUENCE_NOTE =
+  "Urutan latihan diterima: lantai berikutnya boleh mulai sebelum pengerasan 7 hari selesai, dengan catatan teknis reshoring.";
+
 function ahspCommitments(config: WagonConfigId): Record<string, Commitment> {
   const out: Record<string, Commitment> = {};
   for (const wagon of CONFIGS[config].wagons) {
@@ -58,9 +65,31 @@ export function createSession(mode: Mode, scenario: ScenarioId): Session {
     session.currentStage = 1;
     return session;
   }
-  session.zoneNote = "Penyimpangan zona diterima untuk latihan karena zona ujung dan zona tangga lebih berat.";
-  session.wagonNote = "Pemanfaatan pengecoran di bawah ambang diterima karena wagon itu mengikuti jadwal pengiriman beton.";
+  session.zoneNote = DEFAULT_ZONE_NOTE;
+  session.wagonNote = DEFAULT_WAGON_NOTE;
   session.currentStage = 4;
+  return session;
+}
+
+export function createV2Session(mode: Mode, scenario: ScenarioId): Session {
+  const loaded = createSession(mode, scenario === "P0" ? "P1" : scenario);
+  const session: Session = {
+    ...loaded,
+    scenario,
+    caseLoaded: true,
+    systemsDefined: true,
+    zoneNote: loaded.zoneNote || DEFAULT_ZONE_NOTE,
+    wagonNote: loaded.wagonNote || DEFAULT_WAGON_NOTE,
+    commitments: Object.keys(loaded.commitments).length > 0 ? loaded.commitments : ahspCommitments(loaded.params.wagonConfig),
+    bufferRecorded: true,
+    currentStage: scenario === "P2" ? 4 : scenario === "P1" ? 3 : 0,
+  };
+  session.params = withHandoverStart(session.params);
+  if (scenario === "P2") {
+    session.sequenceNote = DEFAULT_SEQUENCE_NOTE;
+    session.baselineLocked = true;
+    return startExecution(session);
+  }
   return session;
 }
 
@@ -103,7 +132,7 @@ export function setAutoCascade(session: Session, autoCascade: boolean): Session 
       sim.resolvedTriggers = [...sim.resolvedTriggers, sim.triggerCellId];
       sim.paused = false;
       sim.triggerCellId = null;
-      sim.log = [...sim.log, "Efek rambat dilanjutkan secara otomatis. Deviasi tetap tercatat pada R1 dan log."];
+      sim.log = [...sim.log, "Efek rambat dilanjutkan secara otomatis. Deviasi tetap tercatat."];
     }
   }
   return { ...session, autoCascade, sim, currentStage: sim?.paused ? 8 : session.currentStage };

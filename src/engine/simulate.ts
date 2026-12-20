@@ -56,7 +56,7 @@ export function workshopDisturbances(params: Params, cells: SimCell[]): Disturba
       code: "G1",
       cellId: g1.id,
       announceTakt: g1.plannedStart,
-      detail: "Satu regu absen pada Pembesian zona U1 Lantai 2.",
+      detail: "Satu regu absen pada Pembesian zona Z1 Lantai 1.",
       crewDelta: -1,
       materialDelayTakt: 0,
       quantityFactor: 1,
@@ -67,7 +67,7 @@ export function workshopDisturbances(params: Params, cells: SimCell[]): Disturba
       code: "G2",
       cellId: g2.id,
       announceTakt: g2.plannedStart,
-      detail: "Beton ready mix terlambat satu takt pada pengecoran zona U1 Lantai 2. Menambah regu tidak mengatasi keterlambatan material.",
+      detail: "Beton ready mix terlambat satu takt pada pengecoran zona Z1 Lantai 1. Menambah regu tidak mengatasi keterlambatan material.",
       crewDelta: 0,
       materialDelayTakt: 1,
       quantityFactor: 1,
@@ -78,7 +78,7 @@ export function workshopDisturbances(params: Params, cells: SimCell[]): Disturba
       code: "G3",
       cellId: g3.id,
       announceTakt: g3.plannedStart,
-      detail: "Perubahan desain menaikkan kuantitas pembesian zona Tangga Lantai 2 sebesar 25 persen.",
+      detail: "Perubahan desain menaikkan kuantitas pembesian zona Z3 Tangga Lantai 1 sebesar 25 persen.",
       crewDelta: 0,
       materialDelayTakt: 0,
       quantityFactor: 1.25,
@@ -89,7 +89,7 @@ export function workshopDisturbances(params: Params, cells: SimCell[]): Disturba
       code: "G4",
       cellId: g4.id,
       announceTakt: g4.plannedStart,
-      detail: "Pekerjaan ulang menaikkan kuantitas bekisting pelat zona U1 Lantai 2 sebesar 50 persen.",
+      detail: "Pekerjaan ulang menaikkan kuantitas bekisting pelat zona Z1 Lantai 1 sebesar 50 persen.",
       crewDelta: 0,
       materialDelayTakt: 0,
       quantityFactor: 1.5,
@@ -204,7 +204,7 @@ export function createSim(
     hokUsed: 0,
     hokAction: 0,
     hokWaitingSaved: 0,
-    log: [`Pelaksanaan dimulai. Seed ${seed}.`],
+    log: ["Pelaksanaan dimulai."],
     pending: [],
     actions: [],
     disturbances,
@@ -228,7 +228,7 @@ function applyAnnouncements(sim: SimState): void {
       cell.quantityFactor = d.quantityFactor;
       cell.remaining = cell.baseWorkDays * cell.quantityFactor;
     }
-    sim.log.push(`Takt ${sim.takt + 1}: ${d.code} diumumkan. ${d.detail}`);
+    sim.log.push(`Takt ${sim.takt + 1}: gangguan diumumkan. ${d.detail}`);
   }
 }
 
@@ -353,7 +353,7 @@ export function stepSim(sim: SimState, params: Params, mode: Mode): SimState {
       cell.actualFinish = next.takt + 1;
       cell.forcedWorkshopFinish = true;
       recordMeasured(next, cell, params);
-      next.log.push(`Takt ${next.takt + 1}: sel ${cell.wagonName} ${cell.cycle} ${cell.zone} diselesaikan pada takt kedua menurut aturan Workshop.`);
+      next.log.push(`Takt ${next.takt + 1}: sel ${cell.wagonName} ${cell.cycle} ${cell.zone} diselesaikan pada takt kedua menurut aturan Mode Kelas.`);
     }
   }
 
@@ -370,7 +370,7 @@ export function stepSim(sim: SimState, params: Params, mode: Mode): SimState {
     const own = next.disturbances.some((d) => d.cellId === cell.id);
     if (own) continue;
     next.log.push(
-      `Takt ${next.takt}: efek rambat. Sel ${cell.wagonName} ${cell.cycle} ${cell.zone} terlambat karena sel sebelumnya terlambat. Deviasi dicatat pada R1.`,
+      `Takt ${next.takt}: efek rambat. Sel ${cell.wagonName} ${cell.cycle} ${cell.zone} terlambat karena sel sebelumnya terlambat. Deviasi tetap dicatat.`,
     );
     if (next.autoCascade) next.resolvedTriggers.push(cell.id);
   }
@@ -382,8 +382,8 @@ export function stepSim(sim: SimState, params: Params, mode: Mode): SimState {
     const own = next.disturbances.find((d) => d.cellId === trigger.id);
     next.log.push(
       own
-        ? `Takt ${next.takt}: gangguan ${own.code} pada sel ${trigger.wagonName} ${trigger.cycle} ${trigger.zone} membuat sel terlambat satu takt. Tahap 8 terbuka.`
-        : `Takt ${next.takt}: efek rambat pada sel ${trigger.wagonName} ${trigger.cycle} ${trigger.zone}. Tahap 8 terbuka karena pelanjutan otomatis tidak aktif.`,
+        ? `Takt ${next.takt}: gangguan pada sel ${trigger.wagonName} ${trigger.cycle} ${trigger.zone} membuat sel terlambat satu takt. Pilih tindakan kendali.`
+        : `Takt ${next.takt}: efek rambat pada sel ${trigger.wagonName} ${trigger.cycle} ${trigger.zone}. Pilih tindakan kendali karena pelanjutan otomatis tidak aktif.`,
     );
   }
   if (next.cells.every((c) => c.status === "selesai")) {

@@ -1,6 +1,6 @@
-# Takt Sim
+# Takt Sim v2
 
-Takt Sim adalah simulasi takt planning dan takt control untuk latihan ICE Center ITB. Aplikasi ini berjalan di peramban, tanpa akun, tanpa server aplikasi, dan tanpa penghitung kunjungan.
+Takt Sim v2 adalah aplikasi web visual untuk latihan takt planning dan takt control ICE Center ITB / IAMKRI. Kasus rusun tiga lantai terbuka langsung saat aplikasi dibuka.
 
 ## Menjalankan
 
@@ -15,8 +15,8 @@ npm run preview
 ## Isi
 
 - Mesin hitung murni ada di `src/engine`.
-- Antarmuka Tahap 0 sampai 8 ada di `src/ui`.
+- Antarmuka empat fase ada di `src/ui`.
 - Kunci kuantitas ada di `fixtures/denah_volume_hasil.json`.
-- Keputusan produk dan asumsi implementasi ada di `docs/`.
+- Catatan model dan keputusan ada di `docs/`.
 
-Denah contoh adalah model zona struktur untuk latihan takt, bukan gambar izin bangunan.
+Buka **Info Model** di kepala halaman untuk asumsi, AHSP 2026, dan batas model ajar.

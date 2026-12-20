@@ -108,6 +108,6 @@ export function applyAction(session: Session, code: ActionCode, cellId: string):
   sim.resolvedTriggers.push(cellId);
   sim.paused = false;
   sim.triggerCellId = null;
-  sim.log.push(`Tindakan ${code} pada ${cell.wagonName} ${cell.cycle} ${cell.zone}. ${note}`);
+  sim.log.push(`Tindakan kendali pada ${cell.wagonName} ${cell.cycle} ${cell.zone}. ${note}`);
   return { ...session, sim, currentStage: 7 };
 }
