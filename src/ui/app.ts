@@ -35,6 +35,7 @@ import {
   modeLabel,
   pathwayOf,
   scenarioOf,
+  trainLegendItems,
   wagonActivities,
   wagonTitle,
   type Pathway,
@@ -344,10 +345,7 @@ function phase2(view: View): string {
   const crowd = crowding(session);
   const shortest = minTakt(session.params);
   const curing = curingConflict(session);
-  const legend = [
-    ...CONFIGS[session.params.wagonConfig].wagons.map((w) => ({ id: w.id, name: w.name })),
-    { id: "cure", name: "Pengerasan 7 hari" },
-  ]
+  const legend = trainLegendItems(session.params.wagonConfig)
     .map(
       (w) =>
         `<button class="legend ${view.focusWagon === w.id ? "on" : ""}" data-focus="${w.id}" style="--c:${WAGON_COLOR[w.id]}"><i></i>${escapeHtml(w.name)}</button>`,
@@ -515,7 +513,7 @@ function phase3(view: View): string {
         </div>
         <div>
           <h2>Kereta takt 15 zona</h2>
-          <div class="legend-row">${CONFIGS[view.session.params.wagonConfig].wagons
+          <div class="legend-row">${trainLegendItems(view.session.params.wagonConfig)
             .map((w) => `<button class="legend ${view.focusWagon === w.id ? "on" : ""}" data-focus="${w.id}" style="--c:${WAGON_COLOR[w.id]}"><i></i>${escapeHtml(w.name)}</button>`)
             .join("")}</div>
           <div class="train-wrap">${trainLive(sim, takt, view.focusWagon, view.selectedId)}</div>

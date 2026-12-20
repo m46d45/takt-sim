@@ -4,8 +4,22 @@ import { liveDeviationDays } from "../src/engine/metrics";
 import { advanceOne, createV2Session, DEFAULT_SEQUENCE_NOTE, startExecution } from "../src/engine/session";
 import { buildPlan } from "../src/engine/takt";
 import { CONFIGS } from "../src/engine/labour";
-import { ACTION_COPY, PATHWAYS, PHASES, WAGON_PRESETS, ZONE_LABEL, FLOOR_LABEL } from "../src/ui/copy";
-import { trainPlan, zoneMapBalance } from "../src/ui/svg";
+import {
+  ACTION_COPY,
+  CURING_BAR_LABEL,
+  CURING_LEGEND_LABEL,
+  PATHWAYS,
+  PHASES,
+  WAGON_COLOR,
+  WAGON_PRESETS,
+  ZONE_LABEL,
+  FLOOR_LABEL,
+  shortWagonName,
+  trainBarLabel,
+  trainLegendItems,
+} from "../src/ui/copy";
+import { trainLive, trainPlan, zoneMapBalance } from "../src/ui/svg";
+import { createSim } from "../src/engine/simulate";
 import { zoneBalance } from "../src/engine/takt";
 import { CYCLES } from "../src/engine/types";
 
@@ -76,6 +90,33 @@ describe("Takt Sim v2", () => {
     expect(ACTION_COPY.TK1a.title).toBe("Tambah regu siaga");
     expect(FLOOR_LABEL["Lantai 2"]).toBe("Lantai 1");
     expect(ZONE_LABEL.Tangga).toContain("Tangga");
+  });
+
+  it("menandai batang perawatan beton sebagai Rawat dan menjelaskan warnanya di legenda", () => {
+    expect(CURING_BAR_LABEL).toBe("Rawat");
+    expect(shortWagonName("Pengerasan")).toBe("Rawat");
+    expect(trainBarLabel(true, "Pengerasan")).toBe("Rawat");
+    expect(CURING_LEGEND_LABEL).toBe("Perawatan beton (curing)");
+    expect(WAGON_COLOR.cure).toBe("#718096");
+    const legend = trainLegendItems("K4");
+    expect(legend.at(-1)).toEqual({ id: "cure", name: "Perawatan beton (curing)" });
+    expect(legend.map((item) => item.name)).toContain("Perawatan beton (curing)");
+
+    const session = createV2Session("workshop", "P0");
+    const plan = buildPlan(session.params, session.commitments);
+    const train = trainPlan(plan, null, null);
+    expect(train).toContain(">Rawat<");
+    expect(train).not.toContain("Keras");
+
+    const sim = createSim(session.params, session.mode, session.commitments);
+    const live = trainLive(sim, 0, null, null);
+    expect(live).toContain(">Rawat<");
+    expect(live).not.toContain("Keras");
+
+    const app = readFileSync(new URL("../src/ui/app.ts", import.meta.url), "utf8");
+    expect(app).toContain("trainLegendItems");
+    expect(app).toContain("Pengerasan 7 hari tanpa regu");
+    expect(app).not.toContain("Keras");
   });
 
   it("tidak membocorkan kode internal pada teks yang dilihat pengguna", () => {
