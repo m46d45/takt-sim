@@ -301,7 +301,10 @@ describe("tindakan kendali, metrik, dan ekspor", () => {
     expect(csv).toContain(screen.r3);
     expect(text).toContain("bukan spesifikasi lapangan");
     expect(text).toContain("Takt Sim");
-    expect(text).toContain("ICE Center ITB");
+    expect(text).not.toMatch(/ICE Center|IAMKRI/i);
+    expect(text).toContain("WIB");
+    expect(text).not.toContain("AHSP AHSP");
+    expect(csv).not.toMatch(/ICE Center|IAMKRI/i);
     expect(text).toContain("HOK menunggu yang dihemat");
     expect(text).not.toContain("R6");
     expect(text.toLowerCase()).not.toContain("tuas");

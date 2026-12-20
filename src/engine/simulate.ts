@@ -214,6 +214,7 @@ export function createSim(
     resolvedTriggers: [],
     simplifiedSequence,
     autoCascade,
+    bufferRemaining: Math.max(0, params.buffer_takt),
   };
 }
 

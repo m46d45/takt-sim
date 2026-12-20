@@ -13,8 +13,8 @@ import type {
 export type Pathway = "penuh" | "rancang" | "gangguan";
 export type Phase = 1 | 2 | 3 | 4;
 
-export const APP_NAME = "Takt Sim v2";
-export const AFFILIATION = "ICE Center ITB · IAMKRI";
+export const APP_NAME = "Takt Sim";
+export const APP_SUBTITLE = "Simulator Perencanaan dan Pengendalian Takt";
 
 export const FLOOR_LABEL: Record<CycleName, string> = {
   "Lantai 2": "Lantai 1",
@@ -199,6 +199,16 @@ export function plainText(value: string): string {
 export function formatHok(value: number, digits = 1): string {
   return `${value.toFixed(digits).replace(".", ",")} HOK`;
 }
+
+export function ahspUnitLabel(items: readonly string[]): string {
+  const first = items[0] ?? "";
+  if (first.startsWith("cor")) return "m³/regu/hari";
+  if (first.startsWith("besi")) return "kg/regu/hari";
+  return "m²/regu/hari";
+}
+
+export const FLOOR3_ZONE_NOTE =
+  "Z1 dan Z5 (92,7 HOK) tampak Seimbang di Lantai 1–2, tetapi Lebih berat di Lantai 3 karena lantai itu tidak memiliki tangga naik sehingga rata-rata beban lantai lebih rendah.";
 
 export const DEFAULT_ZONE_NOTE =
   "Zona tangga lebih berat dan zona tengah lebih ringan. Penyimpangan diterima untuk latihan takt.";

@@ -117,6 +117,10 @@ describe("Takt Sim v2", () => {
     expect(app).toContain("trainLegendItems");
     expect(app).toContain("Pengerasan 7 hari tanpa regu");
     expect(app).not.toContain("Keras");
+    expect(app).toContain("APP_SUBTITLE");
+    expect(app).not.toMatch(/ICE Center|IAMKRI/i);
+    const copy = readFileSync(new URL("../src/ui/copy.ts", import.meta.url), "utf8");
+    expect(copy).toContain("Simulator Perencanaan dan Pengendalian Takt");
   });
 
   it("tidak membocorkan kode internal pada teks yang dilihat pengguna", () => {
