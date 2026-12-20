@@ -101,7 +101,7 @@ export function dominantHeads(items: ActivityId[], days: Record<ActivityId, numb
 
 export const CONFIGS: Record<WagonConfigId, { label: string; wagons: WagonDef[] }> = {
   K0: {
-    label: "K0 dua wagon",
+    label: "2 Paket Kerja",
     wagons: [
       {
         id: "kb",
@@ -118,7 +118,7 @@ export const CONFIGS: Record<WagonConfigId, { label: string; wagons: WagonDef[] 
     ],
   },
   K3: {
-    label: "K3 tiga wagon",
+    label: "3 Paket Kerja",
     wagons: [
       {
         id: "bek",
@@ -131,7 +131,7 @@ export const CONFIGS: Record<WagonConfigId, { label: string; wagons: WagonDef[] 
     ],
   },
   K4: {
-    label: "K4 empat wagon",
+    label: "4 Paket Kerja",
     wagons: [
       {
         id: "bkb",

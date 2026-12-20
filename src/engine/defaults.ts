@@ -99,7 +99,7 @@ export const PARAM_META: ParamMeta[] = [
   { key: "dice_lo", label: "Dadu kapasitas bawah", status: "ASUMSI", unit: "" },
   { key: "dice_hi", label: "Dadu kapasitas atas", status: "ASUMSI", unit: "" },
   { key: "dice_c0", label: "Dadu acuan", status: "ASUMSI", unit: "" },
-  { key: "oh_hours", label: "Jam efektif per OH", status: "KEPUTUSAN", unit: "jam" },
+  { key: "oh_hours", label: "Jam efektif per HOK", status: "KEPUTUSAN", unit: "jam" },
   { key: "theta", label: "Pemicu kendali", status: "KEPUTUSAN", unit: "takt" },
   { key: "seed", label: "Seed", status: "KEPUTUSAN", unit: "" },
   { key: "T", label: "Takt", status: "KEPUTUSAN", unit: "hari kerja" },

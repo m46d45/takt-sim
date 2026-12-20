@@ -1,4 +1,4 @@
-const CACHE = "takt-sim-v1";
+const CACHE = "takt-sim-v2";
 
 self.addEventListener("install", (event) => {
   event.waitUntil(

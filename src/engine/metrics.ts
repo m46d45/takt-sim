@@ -81,6 +81,24 @@ export function snapshotMetric(sim: SimState, params: Params): TaktMetric {
   };
 }
 
+/** Deviasi hidup: keterlambatan terbesar sel terhadap rencana, dalam hari. 0 = sesuai jadwal. */
+export function liveDeviationDays(sim: SimState, params: Params): number {
+  let slipTakts = 0;
+  for (const cell of sim.cells) {
+    if (cell.technical) continue;
+    const plannedFinish = cell.plannedStart + cell.plannedSpan;
+    if (cell.actualStart !== null) {
+      slipTakts = Math.max(slipTakts, cell.actualStart - cell.plannedStart);
+    }
+    if (cell.actualFinish !== null) {
+      slipTakts = Math.max(slipTakts, cell.actualFinish - plannedFinish);
+    } else if (sim.takt >= plannedFinish) {
+      slipTakts = Math.max(slipTakts, sim.takt - plannedFinish + 1);
+    }
+  }
+  return Math.max(0, slipTakts) * params.T;
+}
+
 export function bundleMetrics(sim: SimState, params: Params): MetricBundle {
   const plannedDay = Math.max(...sim.cells.map((c) => c.plannedStart + c.plannedSpan), 0) * params.T;
   const finishDay = sim.takt * params.T;

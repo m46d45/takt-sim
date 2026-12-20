@@ -3,7 +3,53 @@ import { changedParams } from "./defaults";
 import { CONFIGS } from "./labour";
 import { bundleMetrics } from "./metrics";
 import { buildPlan } from "./takt";
-import type { Session } from "./types";
+import type { ActionCode, CycleName, DisturbanceCode, Session, ZoneCode } from "./types";
+
+const FLOOR_LABEL: Record<CycleName, string> = {
+  "Lantai 2": "Lantai 1",
+  "Lantai 3": "Lantai 2",
+  Atap: "Lantai 3",
+};
+
+const ZONE_LABEL: Record<ZoneCode, string> = {
+  U1: "Z1",
+  U2: "Z2",
+  Tangga: "Z3 Tangga",
+  U3: "Z4",
+  U4: "Z5",
+};
+
+function cellLabel(session: Session, cellId: string): string {
+  const cell = session.sim?.cells.find((c) => c.id === cellId);
+  if (!cell) return cellId;
+  return `${cell.wagonName} ${FLOOR_LABEL[cell.cycle]} ${ZONE_LABEL[cell.zone]}`;
+}
+
+const ACTION_TITLE: Record<ActionCode, string> = {
+  TK1a: "Tambah regu siaga",
+  TK1b: "Mobilisasi regu dari luar",
+  TK3: "Pakai buffer waktu",
+  TK4: "Tahan wagon hilir",
+  TK5: "Susun ulang zona",
+  TK6: "Terima dan laporkan",
+};
+
+const DISTURBANCE_TITLE: Record<DisturbanceCode, string> = {
+  G1: "Regu absen",
+  G2: "Material terlambat",
+  G3: "Perubahan desain",
+  G4: "Pekerjaan ulang",
+};
+
+function modeLabel(session: Session): string {
+  return session.mode === "lanjutan" ? "Mode Eksperimen (Lanjutan)" : "Mode Kelas (Workshop)";
+}
+
+function pathwayTitle(session: Session): string {
+  if (session.scenario === "P1") return "Langsung Rancang Takt";
+  if (session.scenario === "P2") return "Langsung Uji Gangguan Lapangan";
+  return "Latihan Penuh (Dari Awal)";
+}
 
 export const DISCLAIMER =
   "Angka pada laporan ini berasal dari model ajar Takt Sim dan bukan spesifikasi lapangan.";
@@ -58,21 +104,21 @@ export function buildReport(session: Session, stampedAt = new Date().toISOString
   return {
     app: "Takt Sim",
     affiliation: "ICE Center ITB",
-    scenario: session.scenario,
-    mode: session.mode,
+    scenario: pathwayTitle(session),
+    mode: modeLabel(session),
     seed: session.sim?.seed ?? session.params.seed,
     stampedAt,
     changed: changedParams(session.params),
     metrics,
     productivity,
     actions: (session.sim?.actions ?? []).map((a) => ({
-      code: a.code,
-      cellId: a.cellId,
-      disturbance: a.disturbance ?? "tanpa gangguan tercatat",
+      code: ACTION_TITLE[a.code],
+      cellId: cellLabel(session, a.cellId),
+      disturbance: a.disturbance ? DISTURBANCE_TITLE[a.disturbance] : "tanpa gangguan tercatat",
       note: a.note,
       costHok: a.costHok,
     })),
-    planLine: `T ${plan.T}; W ${plan.W}; Z ${plan.Z}; D ${plan.D}; s_min ${formatNumber(plan.s_min, 1)}`,
+    planLine: `Durasi takt ${plan.T} hari; ${plan.crewedWagons} paket kerja; ${plan.Z} zona; durasi ${plan.D} hari; ruang kerja ${formatNumber(plan.s_min, 1)} m²/orang`,
   };
 }
 
@@ -80,15 +126,14 @@ export function reportText(report: ReportModel): string {
   const lines = [
     report.app,
     report.affiliation,
-    `Skenario: ${report.scenario}`,
+    `Jalur latihan: ${report.scenario}`,
     `Mode: ${report.mode}`,
-    `Seed: ${report.seed}`,
     `Stempel waktu: ${report.stampedAt}`,
     `Rencana: ${report.planLine}`,
     "Parameter yang berubah dari nilai awal:",
   ];
   if (report.changed.length === 0) lines.push("- tidak ada");
-  for (const row of report.changed) lines.push(`- ${row.label}: ${row.value} (${row.status})`);
+  for (const row of report.changed) lines.push(`- ${row.label}: ${row.value}`);
   lines.push("Produktivitas:");
   for (const row of report.productivity) {
     lines.push(`- ${row.wagon}: AHSP ${row.ahsp}; disanggupi tim ${row.tim}; terukur ${row.terukur}`);
@@ -96,14 +141,14 @@ export function reportText(report: ReportModel): string {
   if (report.metrics) {
     const m = report.metrics;
     lines.push("Metrik:");
-    lines.push(`- R1 deviasi hari: ${formatNumber(m.deviationDays, 1)}`);
-    lines.push(`- R2 takt tepat waktu: ${formatNumber(m.onTimeRatio * 100, 1)} persen`);
-    lines.push(`- R3 WIP zona: ${formatNumber(m.wip, 0)}`);
-    lines.push(`- R4 cycle time zona: ${m.cycleTimeMean === null ? "belum ada" : formatNumber(m.cycleTimeMean, 2)}`);
-    lines.push(`- R5 throughput: ${formatNumber(m.throughputLast, 0)}`);
-    lines.push(`- R6 HOK terpakai: ${formatNumber(m.hokUsed, 2)}`);
-    lines.push(`- R6 HOK tindakan: ${formatNumber(m.hokAction, 2)}`);
-    lines.push(`- R6 HOK menunggu yang dihemat: ${formatNumber(m.hokWaitingSaved, 2)}`);
+    lines.push(`- Deviasi jadwal: ${formatNumber(m.deviationDays, 1)} hari`);
+    lines.push(`- Takt tepat waktu: ${formatNumber(m.onTimeRatio * 100, 1)} persen`);
+    lines.push(`- Zona aktif: ${formatNumber(m.wip, 0)}`);
+    lines.push(`- Waktu siklus zona: ${m.cycleTimeMean === null ? "belum ada" : formatNumber(m.cycleTimeMean, 2)}`);
+    lines.push(`- Zona selesai pada takt terakhir: ${formatNumber(m.throughputLast, 0)}`);
+    lines.push(`- Total HOK terpakai: ${formatNumber(m.hokUsed, 2)}`);
+    lines.push(`- HOK tindakan: ${formatNumber(m.hokAction, 2)}`);
+    lines.push(`- HOK menunggu yang dihemat: ${formatNumber(m.hokWaitingSaved, 2)}`);
     lines.push(`- Hari selesai: ${formatNumber(m.finishDay, 0)}`);
     lines.push(`- Hari rencana: ${formatNumber(m.plannedDay, 0)}`);
     if (m.costRp !== null) lines.push(`- Biaya: ${formatNumber(m.costRp, 0)} rupiah`);
@@ -129,26 +174,25 @@ export function reportCsv(report: ReportModel): string {
     ["bagian", "kunci", "nilai"],
     ["identitas", "aplikasi", report.app],
     ["identitas", "afiliasi", report.affiliation],
-    ["identitas", "skenario", report.scenario],
+    ["identitas", "jalur", report.scenario],
     ["identitas", "mode", report.mode],
-    ["identitas", "seed", String(report.seed)],
     ["identitas", "stempel", report.stampedAt],
     ["rencana", "ringkas", report.planLine],
   ];
-  for (const row of report.changed) rows.push(["parameter", row.label, `${row.value} (${row.status})`]);
+  for (const row of report.changed) rows.push(["parameter", row.label, row.value]);
   for (const row of report.productivity) {
     rows.push(["produktivitas", row.wagon, `AHSP ${row.ahsp}; tim ${row.tim}; terukur ${row.terukur}`]);
   }
   if (report.metrics) {
     const m = report.metrics;
-    rows.push(["metrik", "R1", formatNumber(m.deviationDays, 1)]);
-    rows.push(["metrik", "R2", formatNumber(m.onTimeRatio * 100, 1)]);
-    rows.push(["metrik", "R3", formatNumber(m.wip, 0)]);
-    rows.push(["metrik", "R4", m.cycleTimeMean === null ? "" : formatNumber(m.cycleTimeMean, 2)]);
-    rows.push(["metrik", "R5", formatNumber(m.throughputLast, 0)]);
-    rows.push(["metrik", "R6_hok", formatNumber(m.hokUsed, 2)]);
-    rows.push(["metrik", "R6_tindakan", formatNumber(m.hokAction, 2)]);
-    rows.push(["metrik", "R6_menunggu_dihemat", formatNumber(m.hokWaitingSaved, 2)]);
+    rows.push(["metrik", "deviasi_jadwal", formatNumber(m.deviationDays, 1)]);
+    rows.push(["metrik", "takt_tepat_waktu", formatNumber(m.onTimeRatio * 100, 1)]);
+    rows.push(["metrik", "zona_aktif", formatNumber(m.wip, 0)]);
+    rows.push(["metrik", "waktu_siklus", m.cycleTimeMean === null ? "" : formatNumber(m.cycleTimeMean, 2)]);
+    rows.push(["metrik", "zona_selesai", formatNumber(m.throughputLast, 0)]);
+    rows.push(["metrik", "hok_terpakai", formatNumber(m.hokUsed, 2)]);
+    rows.push(["metrik", "hok_tindakan", formatNumber(m.hokAction, 2)]);
+    rows.push(["metrik", "hok_menunggu_dihemat", formatNumber(m.hokWaitingSaved, 2)]);
     rows.push(["metrik", "hari_selesai", formatNumber(m.finishDay, 0)]);
     rows.push(["metrik", "hari_rencana", formatNumber(m.plannedDay, 0)]);
   }

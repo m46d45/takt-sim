@@ -244,7 +244,7 @@ describe("tindakan kendali, metrik, dan ekspor", () => {
     const savedLabel = formatNumber(afterTk4.sim!.hokWaitingSaved, 2);
     expect(savedReport.metrics?.hokWaitingSaved).toBe(afterTk4.sim!.hokWaitingSaved);
     expect(savedText).toContain(savedLabel);
-    expect(savedCsv).toContain("R6_menunggu_dihemat");
+    expect(savedCsv).toContain("hok_menunggu_dihemat");
     expect(savedCsv).toContain(savedLabel);
 
     const independent = {
@@ -302,6 +302,8 @@ describe("tindakan kendali, metrik, dan ekspor", () => {
     expect(text).toContain("bukan spesifikasi lapangan");
     expect(text).toContain("Takt Sim");
     expect(text).toContain("ICE Center ITB");
+    expect(text).toContain("HOK menunggu yang dihemat");
+    expect(text).not.toContain("R6");
     expect(text.toLowerCase()).not.toContain("tuas");
     expect(session.sim!.log.some((line) => line.includes("efek rambat"))).toBe(true);
     expect(guard).toBeLessThan(12);
