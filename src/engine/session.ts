@@ -1,0 +1,130 @@
+import { CONFIGS } from "./labour";
+import { evaluateMacro } from "./macro";
+import { canOpen } from "./gates";
+import { createSim, runUntilPause, stepSim } from "./simulate";
+import { buildPlan } from "./takt";
+import { defaultParams } from "./defaults";
+import type { Commitment, Mode, Params, ScenarioId, Session, WagonConfigId } from "./types";
+
+function ahspCommitments(config: WagonConfigId): Record<string, Commitment> {
+  const out: Record<string, Commitment> = {};
+  for (const wagon of CONFIGS[config].wagons) {
+    out[wagon.id] = {
+      wagonId: wagon.id,
+      heads: 0,
+      outputFactor: 1,
+      source: "AHSP",
+      acceptedAhsp: true,
+    };
+  }
+  return out;
+}
+
+function withHandoverStart(params: Params): Params {
+  const macro = evaluateMacro(params, true);
+  return { ...params, s2_start: Math.ceil(macro.handoverMinStart) };
+}
+
+export function createSession(mode: Mode, scenario: ScenarioId): Session {
+  let params = defaultParams();
+  if (mode === "lanjutan") params = { ...params, use_dice: true, replications: 5 };
+  const session: Session = {
+    mode,
+    scenario,
+    params,
+    caseLoaded: false,
+    systemsDefined: false,
+    zoneNote: "",
+    wagonNote: "",
+    sequenceNote: "",
+    commitments: {},
+    selectedAlternativeId: null,
+    alternatives: [],
+    baselineLocked: false,
+    bufferRecorded: false,
+    materialRecorded: false,
+    currentStage: 0,
+    sim: null,
+    jumpWarnings: [],
+    autoCascade: mode === "workshop",
+  };
+  if (scenario === "P0") return session;
+
+  session.systemsDefined = true;
+  session.caseLoaded = true;
+  session.params = withHandoverStart(params);
+  session.commitments = ahspCommitments(session.params.wagonConfig);
+  if (scenario === "P1") {
+    session.currentStage = 1;
+    return session;
+  }
+  session.zoneNote = "Penyimpangan zona diterima untuk latihan karena zona ujung dan zona tangga lebih berat.";
+  session.wagonNote = "Pemanfaatan pengecoran di bawah ambang diterima karena wagon itu mengikuti jadwal pengiriman beton.";
+  session.currentStage = 4;
+  return session;
+}
+
+export function openStage(session: Session, stage: number): Session {
+  const gate = canOpen(session, stage);
+  if (!gate.ok) return { ...session, jumpWarnings: gate.warnings };
+  return { ...session, currentStage: stage, jumpWarnings: gate.warnings };
+}
+
+export function startExecution(session: Session): Session {
+  const simplified = session.sequenceNote.trim().length >= 8;
+  const sim = createSim(
+    session.params,
+    session.mode,
+    session.commitments,
+    session.params.seed,
+    simplified,
+    session.autoCascade,
+  );
+  return { ...session, sim, currentStage: 7, baselineLocked: true };
+}
+
+export function advanceOne(session: Session): Session {
+  if (!session.sim) return session;
+  const sim = stepSim(session.sim, session.params, session.mode);
+  return { ...session, sim, currentStage: sim.paused ? 8 : 7 };
+}
+
+export function advanceUntilPause(session: Session): Session {
+  if (!session.sim) return session;
+  const sim = runUntilPause(session.sim, session.params, session.mode);
+  return { ...session, sim, currentStage: sim.paused ? 8 : 7 };
+}
+
+export function setAutoCascade(session: Session, autoCascade: boolean): Session {
+  const sim = session.sim ? { ...session.sim, autoCascade } : null;
+  if (sim?.paused && sim.triggerCellId && autoCascade) {
+    const own = sim.disturbances.some((d) => d.cellId === sim.triggerCellId);
+    if (!own) {
+      sim.resolvedTriggers = [...sim.resolvedTriggers, sim.triggerCellId];
+      sim.paused = false;
+      sim.triggerCellId = null;
+      sim.log = [...sim.log, "Efek rambat dilanjutkan secara otomatis. Deviasi tetap tercatat pada R1 dan log."];
+    }
+  }
+  return { ...session, autoCascade, sim, currentStage: sim?.paused ? 8 : session.currentStage };
+}
+
+export function makeAlternative(session: Session, name: string): Session {
+  const summary = buildPlan(session.params, session.commitments);
+  const id = `alt-${session.alternatives.length + 1}`;
+  return {
+    ...session,
+    alternatives: [
+      ...session.alternatives,
+      {
+        id,
+        name,
+        T: session.params.T,
+        wagonConfig: session.params.wagonConfig,
+        s_min: session.params.s_min,
+        buffer_takt: session.params.buffer_takt,
+        summary,
+      },
+    ],
+  };
+}
