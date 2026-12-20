@@ -119,11 +119,11 @@ export function alignedHistogram(profile: number[], peak: number): string {
   const max = Math.max(peak, 1);
   const avg = profile.reduce((a, v) => a + v, 0) / n;
   const bars = profile
-    .map((v) => `<div class="hbar" title="${v}"><i style="height:${(v / max) * 100}%"></i></div>`)
+    .map((v, i) => `<div class="hbar" title="${v}" style="grid-row:1; grid-column:${i + 2}"><i style="height:${(v / max) * 100}%"></i></div>`)
     .join("");
-  return `<div class="hist-align" style="grid-template-columns: 118px repeat(${n}, minmax(28px, 1fr))">
-    <div class="train-label">Pekerja</div>${bars}
-    <div class="hist-meta">Puncak ${peak.toFixed(1).replace(".", ",")} · Rata-rata ${avg.toFixed(1).replace(".", ",")}</div>
+  return `<div class="hist-align" style="grid-template-columns: 132px repeat(${n}, minmax(28px, 1fr))">
+    <div class="train-label" style="grid-row:1; grid-column:1">Pekerja</div>${bars}
+    <div class="hist-meta" style="grid-row:2; grid-column:2 / -1">Puncak ${peak.toFixed(1).replace(".", ",")} · Rata-rata ${avg.toFixed(1).replace(".", ",")}</div>
   </div>`;
 }
 
@@ -145,25 +145,28 @@ export function trainPlan(
   selectedId: string | null,
 ): string {
   const taktCount = Math.max(...plan.cells.map((c) => c.taktStart + c.taktSpan), 1);
+  let row = 2;
   const rows = CYCLES.flatMap((cycle) =>
     ZONES.map((zone) => {
       const cells = plan.cells.filter((c) => c.cycle === cycle && c.zone === zone);
+      const currentRow = row;
+      row += 1;
       const bars = cells
         .map((cell) => {
           const color = WAGON_COLOR[cell.wagonId] ?? "#718096";
           const dim = focusWagon && cell.wagonId !== focusWagon && !(focusWagon === "cure" && cell.technical);
           const selected = selectedId === cell.id;
           return `<button class="train-cell ${cell.technical ? "hatch" : ""} ${dim ? "dim" : ""} ${selected ? "selected" : ""}"
-            style="grid-column:${cell.taktStart + 2} / span ${cell.taktSpan}; background:${color}"
+            style="grid-row:${currentRow}; grid-column:${cell.taktStart + 2} / span ${cell.taktSpan}; background:${color}"
             data-inspect="${cell.id}" title="${escapeHtml(cell.wagonName)}">${escapeHtml(cell.technical ? "Keras" : shortWagonName(cell.wagonName))}</button>`;
         })
         .join("");
-      return `<div class="train-label">${FLOOR_LABEL[cycle]} · ${ZONE_SHORT[zone]}</div>${bars}`;
+      return `<div class="train-label" style="grid-row:${currentRow}; grid-column:1">${FLOOR_LABEL[cycle]} · ${ZONE_SHORT[zone]}</div>${bars}`;
     }),
   ).join("");
-  const heads = Array.from({ length: taktCount }, (_, i) => `<div class="train-head">${i + 1}</div>`).join("");
-  return `<div class="train" style="grid-template-columns: 118px repeat(${taktCount}, minmax(28px, 1fr))">
-    <div class="train-label">Zona \\ Takt</div>${heads}${rows}
+  const heads = Array.from({ length: taktCount }, (_, i) => `<div class="train-head" style="grid-row:1; grid-column:${i + 2}">${i + 1}</div>`).join("");
+  return `<div class="train" style="grid-template-columns: 132px repeat(${taktCount}, minmax(28px, 1fr)); grid-template-rows: auto repeat(15, auto)">
+    <div class="train-label" style="grid-row:1; grid-column:1">Zona \\ Takt</div>${heads}${rows}
   </div>`;
 }
 
@@ -174,9 +177,12 @@ export function trainLive(
   selectedId: string | null,
 ): string {
   const taktCount = Math.max(sim.takt, ...sim.cells.map((c) => c.plannedStart + c.plannedSpan), 1);
+  let row = 2;
   const rows = CYCLES.flatMap((cycle) =>
     ZONES.map((zone) => {
       const cells = sim.cells.filter((c) => c.cycle === cycle && c.zone === zone);
+      const currentRow = row;
+      row += 1;
       const bars = cells
         .map((cell) => {
           const color = WAGON_COLOR[cell.wagonId] ?? "#718096";
@@ -190,16 +196,16 @@ export function trainLive(
           const active = cell.actualStart !== null && cell.actualStart <= takt && !done;
           const dim = focusWagon && cell.wagonId !== focusWagon;
           return `<button class="train-cell ${cell.technical ? "hatch" : ""} ${done ? "done" : ""} ${active ? "active" : ""} ${late ? "late" : ""} ${cascade ? "cascade" : ""} ${dim ? "dim" : ""} ${selectedId === cell.id ? "selected" : ""}"
-            style="grid-column:${cell.plannedStart + 2} / span ${cell.plannedSpan}; background:${color}"
+            style="grid-row:${currentRow}; grid-column:${cell.plannedStart + 2} / span ${cell.plannedSpan}; background:${color}"
             data-inspect="${cell.id}">${done ? "✓" : escapeHtml(cell.technical ? "Keras" : shortWagonName(cell.wagonName))}</button>`;
         })
         .join("");
-      return `<div class="train-label">${FLOOR_LABEL[cycle]} · ${ZONE_SHORT[zone]}</div>${bars}`;
+      return `<div class="train-label" style="grid-row:${currentRow}; grid-column:1">${FLOOR_LABEL[cycle]} · ${ZONE_SHORT[zone]}</div>${bars}`;
     }),
   ).join("");
-  const heads = Array.from({ length: taktCount }, (_, i) => `<div class="train-head ${i + 1 === takt ? "now" : ""}">${i + 1}</div>`).join("");
-  return `<div class="train live" style="grid-template-columns: 118px repeat(${taktCount}, minmax(28px, 1fr))">
-    <div class="train-label">Zona \\ Takt</div>${heads}${rows}
-    <div class="now-line" style="grid-column:${Math.max(takt, 1) + 1}"></div>
+  const heads = Array.from({ length: taktCount }, (_, i) => `<div class="train-head ${i + 1 === takt ? "now" : ""}" style="grid-row:1; grid-column:${i + 2}">${i + 1}</div>`).join("");
+  return `<div class="train live" style="grid-template-columns: 132px repeat(${taktCount}, minmax(28px, 1fr)); grid-template-rows: auto repeat(15, auto)">
+    <div class="train-label" style="grid-row:1; grid-column:1">Zona \\ Takt</div>${heads}${rows}
+    <div class="now-line" style="grid-column:${Math.max(takt, 1) + 1}; grid-row:1 / span 16"></div>
   </div>`;
 }

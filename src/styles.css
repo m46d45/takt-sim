@@ -78,6 +78,7 @@ input, select, textarea { width: 100%; min-height: 40px; padding: 0.35rem 0.5rem
 .train-wrap { overflow: auto; border: 1px solid var(--line); border-radius: 12px; background: white; }
 .train { display: grid; gap: 3px; padding: 0.5rem; min-width: 720px; position: relative; }
 .train-label, .train-head { font-size: 0.72rem; color: var(--muted); display: flex; align-items: center; white-space: nowrap; }
+.train-label { position: sticky; left: 0; z-index: 3; background: white; grid-column: 1; justify-content: flex-start; padding-right: 0.35rem; }
 .train-head { justify-content: center; }
 .train-head.now { color: var(--accent); font-weight: 800; }
 button.train-cell { min-height: 24px; padding: 0 1px; border: 0; border-radius: 5px; color: white; font-size: 0.64rem; }
@@ -90,6 +91,7 @@ button.train-cell { min-height: 24px; padding: 0 1px; border: 0; border-radius: 
 .train-cell.cascade { background: #dd6b20 !important; }
 .now-line { pointer-events: none; border-left: 2px solid #c05621; grid-row: 1 / span 20; }
 .hist-align { display: grid; gap: 3px; padding: 0.5rem; min-width: 720px; align-items: end; min-height: 140px; }
+.hist-align .train-label { align-self: end; }
 .hbar { height: 110px; display: flex; align-items: flex-end; }
 .hbar i { display: block; width: 100%; background: #2b6cb0; border-radius: 3px 3px 0 0; min-height: 2px; }
 .hist-meta { grid-column: 2 / -1; font-size: 0.82rem; color: var(--muted); }
@@ -103,6 +105,7 @@ button.train-cell { min-height: 24px; padding: 0 1px; border: 0; border-radius: 
 .kpis article { background: white; border: 1px solid var(--line); border-radius: 12px; padding: 0.6rem; }
 .kpis span { display: block; color: var(--muted); font-size: 0.8rem; }
 .kpis strong { font-size: 1.2rem; }
+.kpis small { display: block; margin-top: 0.15rem; color: var(--muted); font-size: 0.75rem; }
 .scrub { display: flex; gap: 0.4rem; align-items: center; min-width: 240px; }
 .scrub input { width: 140px; }
 .action-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 0.55rem; }

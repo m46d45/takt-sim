@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
-import { createV2Session } from "../src/engine/session";
+import { liveDeviationDays } from "../src/engine/metrics";
+import { advanceOne, createV2Session, DEFAULT_SEQUENCE_NOTE, startExecution } from "../src/engine/session";
 import { buildPlan } from "../src/engine/takt";
 import { CONFIGS } from "../src/engine/labour";
 import { ACTION_COPY, PATHWAYS, PHASES, WAGON_PRESETS, ZONE_LABEL, FLOOR_LABEL } from "../src/ui/copy";
@@ -54,6 +55,9 @@ describe("Takt Sim v2", () => {
     const train = trainPlan(plan, null, null);
     expect(train).toContain("Lantai 1 · Z1");
     expect(train).toContain("Lantai 3 · Z5");
+    expect(train).toContain('grid-column:1');
+    expect(train).toContain('grid-row:2');
+    expect(train).toContain('grid-row:16');
     const rows = CYCLES.flatMap((cycle) => zoneBalance(session.params, cycle));
     const map = zoneMapBalance(rows);
     expect(map).toContain("HOK");
@@ -88,5 +92,23 @@ describe("Takt Sim v2", () => {
     }
     expect(visible).toContain("HOK");
     expect(visible).not.toMatch(/\bOH\b/);
+  });
+
+  it("menghitung deviasi jadwal hidup tanpa angka negatif di awal simulasi", () => {
+    let session = createV2Session("workshop", "P0");
+    session = startExecution({
+      ...session,
+      sequenceNote: DEFAULT_SEQUENCE_NOTE,
+      baselineLocked: true,
+      bufferRecorded: true,
+    });
+    expect(session.sim).not.toBeNull();
+    expect(liveDeviationDays(session.sim!, session.params)).toBe(0);
+    session = advanceOne(session);
+    session = advanceOne(session);
+    const deviation = liveDeviationDays(session.sim!, session.params);
+    expect(deviation).toBeGreaterThanOrEqual(0);
+    expect(deviation).not.toBe(-72);
+    if (session.sim?.paused) expect(deviation).toBeGreaterThan(0);
   });
 });

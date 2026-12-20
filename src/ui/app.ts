@@ -4,6 +4,7 @@ import { cellKey, computeQuantities } from "../engine/denah";
 import { curingConflict } from "../engine/gates";
 import { CONFIGS } from "../engine/labour";
 import { evaluateMacro } from "../engine/macro";
+import { liveDeviationDays } from "../engine/metrics";
 import { buildReport, formatNumber, reportCsv, reportText } from "../engine/report";
 import {
   advanceOne,
@@ -440,14 +441,17 @@ function kpiStrip(session: Session): string {
   const report = buildReport(session);
   const m = report.metrics;
   if (!m) return "";
+  const deviation = session.sim ? liveDeviationDays(session.sim, session.params) : 0;
   const cards = [
-    ["Deviasi Jadwal", `${formatNumber(m.deviationDays, 1)} hari`],
-    ["Takt Tepat Waktu", `${formatNumber(liveOnTime(session) * 100, 1)}%`],
-    ["Zona Aktif", formatNumber(m.wip, 0)],
-    ["Total HOK", formatNumber(m.hokUsed, 1)],
-    ["HOK Tunggu Dihemat", formatNumber(m.hokWaitingSaved, 1)],
+    ["Deviasi Jadwal", `${formatNumber(deviation, 1)} hari`, "Terhadap rencana awal · 0 hari = sesuai jadwal"],
+    ["Takt Tepat Waktu", `${formatNumber(liveOnTime(session) * 100, 1)}%`, "Selesai sesuai takt rencana"],
+    ["Zona Aktif", formatNumber(m.wip, 0), "Zona yang sedang dikerjakan"],
+    ["Total HOK", formatNumber(m.hokUsed, 1), "Hari orang kerja terpakai"],
+    ["HOK Tunggu Dihemat", formatNumber(m.hokWaitingSaved, 1), "Dari menahan wagon hilir"],
   ];
-  return `<div class="kpis">${cards.map(([k, v]) => `<article><span>${k}</span><strong>${v}</strong></article>`).join("")}</div>`;
+  return `<div class="kpis">${cards
+    .map(([k, v, hint]) => `<article title="${hint}"><span>${k}</span><strong>${v}</strong><small>${hint}</small></article>`)
+    .join("")}</div>`;
 }
 
 function actionCards(session: Session): string {
