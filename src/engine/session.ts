@@ -44,6 +44,15 @@ export function createSession(mode: Mode, scenario: ScenarioId): Session {
     zoneNote: "",
     wagonNote: "",
     sequenceNote: "",
+    predictedBottleneckWagonId: "",
+    predictedCascade: "",
+    alternativeReasonTags: [],
+    alternativeNote: "",
+    alternativeSaveNotice: "",
+    reflectionNote: "",
+    controlReplay: null,
+    controlFeedback: null,
+    controlAttempts: [],
     commitments: {},
     selectedAlternativeId: null,
     alternatives: [],
@@ -109,7 +118,15 @@ export function startExecution(session: Session): Session {
     simplified,
     session.autoCascade,
   );
-  return { ...session, sim, currentStage: 7, baselineLocked: true };
+  return {
+    ...session,
+    sim,
+    currentStage: 7,
+    baselineLocked: true,
+    controlReplay: null,
+    controlFeedback: null,
+    controlAttempts: [],
+  };
 }
 
 export function advanceOne(session: Session): Session {
@@ -138,11 +155,43 @@ export function setAutoCascade(session: Session, autoCascade: boolean): Session 
   return { ...session, autoCascade, sim, currentStage: sim?.paused ? 8 : session.currentStage };
 }
 
+export function replayControlPoint(session: Session): Session {
+  if (!session.controlReplay) return session;
+  const sim = structuredClone(session.controlReplay);
+  return { ...session, sim, controlFeedback: null, currentStage: sim.paused ? 8 : session.currentStage };
+}
+
 export function makeAlternative(session: Session, name: string): Session {
+  const outputFactors = Object.fromEntries(
+    CONFIGS[session.params.wagonConfig].wagons.map((wagon) => [
+      wagon.id,
+      session.commitments[wagon.id]?.outputFactor ?? 1,
+    ]),
+  );
+  const alreadySaved = session.alternatives.some((alternative) => {
+    const savedFactors = alternative.outputFactors;
+    if (
+      alternative.T !== session.params.T ||
+      alternative.wagonConfig !== session.params.wagonConfig ||
+      alternative.s_min !== session.params.s_min ||
+      alternative.buffer_takt !== session.params.buffer_takt ||
+      !savedFactors
+    ) {
+      return false;
+    }
+    const savedIds = Object.keys(savedFactors).sort();
+    const currentIds = Object.keys(outputFactors).sort();
+    return savedIds.length === currentIds.length &&
+      savedIds.every((id, index) => id === currentIds[index] && savedFactors[id] === outputFactors[id]);
+  });
+  if (alreadySaved) {
+    return { ...session, alternativeSaveNotice: "Alternatif dengan pengaturan ini sudah tersimpan." };
+  }
   const summary = buildPlan(session.params, session.commitments);
   const id = `alt-${session.alternatives.length + 1}`;
   return {
     ...session,
+    alternativeSaveNotice: "",
     alternatives: [
       ...session.alternatives,
       {
@@ -152,6 +201,7 @@ export function makeAlternative(session: Session, name: string): Session {
         wagonConfig: session.params.wagonConfig,
         s_min: session.params.s_min,
         buffer_takt: session.params.buffer_takt,
+        outputFactors,
         summary,
       },
     ],

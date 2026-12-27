@@ -316,6 +316,18 @@ export interface ActionRecord {
   exceededDensity: boolean;
 }
 
+export interface ControlFeedback {
+  cellId: string;
+  cellLabel: string;
+  action: ActionCode;
+  disturbance: DisturbanceCode | null;
+  reason: string;
+  cellEffect: string;
+  flowEffect: string;
+  resourceEffect: string;
+  costHok: number;
+}
+
 export interface TaktMetric {
   takt: number;
   day: number;
@@ -327,6 +339,7 @@ export interface TaktMetric {
   hokUsed: number;
   hokAction: number;
   hokWaitingSaved: number;
+  workersActive?: number;
 }
 
 export interface SimState {
@@ -361,6 +374,7 @@ export interface MetricBundle {
   hokUsed: number;
   hokAction: number;
   hokWaitingSaved: number;
+  peakWorkers: number | null;
   costRp: number | null;
   finishDay: number;
   plannedDay: number;
@@ -385,6 +399,15 @@ export interface Session {
   zoneNote: string;
   wagonNote: string;
   sequenceNote: string;
+  predictedBottleneckWagonId: string;
+  predictedCascade: "" | "ya" | "tidak";
+  alternativeReasonTags: string[];
+  alternativeNote: string;
+  alternativeSaveNotice: string;
+  reflectionNote: string;
+  controlReplay: SimState | null;
+  controlFeedback: ControlFeedback | null;
+  controlAttempts: ControlFeedback[];
   commitments: Record<string, Commitment>;
   selectedAlternativeId: string | null;
   alternatives: Alternative[];
@@ -404,5 +427,6 @@ export interface Alternative {
   wagonConfig: WagonConfigId;
   s_min: number;
   buffer_takt: number;
+  outputFactors?: Record<string, number>;
   summary: PlanSummary;
 }

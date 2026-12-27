@@ -1,5 +1,5 @@
 import { AHSP, crewOf } from "../engine/ahsp";
-import { ACTION_CODES, applyAction, bufferRemainingOf, previewAction } from "../engine/control";
+import { ACTION_CODES, applyAction, bufferRemainingOf, buildControlFeedback, previewAction } from "../engine/control";
 import { cellKey, computeQuantities } from "../engine/denah";
 import { curingConflict } from "../engine/gates";
 import { CONFIGS } from "../engine/labour";
@@ -10,6 +10,7 @@ import {
   advanceOne,
   createV2Session,
   makeAlternative,
+  replayControlPoint,
   setAutoCascade,
   startExecution,
 } from "../engine/session";
@@ -22,6 +23,7 @@ import {
   APP_NAME,
   APP_SUBTITLE,
   DEFAULT_SEQUENCE_NOTE,
+  DISTURBANCE_TITLE,
   FLOOR_LABEL,
   FLOOR3_ZONE_NOTE,
   PATHWAYS,
@@ -44,6 +46,7 @@ import {
   type Phase,
 } from "./copy";
 import { alignedHistogram, macroTimeline, rangeBar, trainLive, trainPlan, zoneMapBalance, zoneMapLive } from "./svg";
+import { incrementSimulationCount, loadUsageStats, type UsageStats } from "./usageStats";
 
 const STORE = "takt-sim-v2";
 
@@ -70,7 +73,18 @@ interface View {
 
 function reportForExport(session: Session) {
   const report = buildReport(session);
-  if (session.sim && !session.sim.finished) return { ...report, metrics: null, incomplete: true };
+  if (session.sim && !session.sim.finished) {
+    return {
+      ...report,
+      metrics: null,
+      prediction: {
+        ...report.prediction,
+        actualBottleneckWagon: null,
+        actualCascade: null,
+      },
+      incomplete: true,
+    };
+  }
   return report;
 }
 
@@ -93,11 +107,22 @@ function phaseFromSession(session: Session, pathway: Pathway): Phase {
 }
 
 function hydrateSim(session: Session): Session {
-  if (!session.sim) return session;
-  if (typeof session.sim.bufferRemaining === "number") return session;
-  return {
+  const hydrated = {
     ...session,
-    sim: { ...session.sim, bufferRemaining: bufferRemainingOf(session.sim, session.params) },
+    predictedBottleneckWagonId: session.predictedBottleneckWagonId ?? "",
+    predictedCascade: session.predictedCascade ?? "",
+    alternativeReasonTags: session.alternativeReasonTags ?? [],
+    alternativeNote: session.alternativeNote ?? "",
+    alternativeSaveNotice: session.alternativeSaveNotice ?? "",
+    reflectionNote: session.reflectionNote ?? "",
+    controlReplay: session.controlReplay ?? null,
+    controlFeedback: session.controlFeedback ?? null,
+    controlAttempts: session.controlAttempts ?? [],
+  };
+  if (!hydrated.sim || typeof hydrated.sim.bufferRemaining === "number") return hydrated;
+  return {
+    ...hydrated,
+    sim: { ...hydrated.sim, bufferRemaining: bufferRemainingOf(hydrated.sim, hydrated.params) },
   };
 }
 
@@ -173,6 +198,7 @@ function nextSteps(view: View): string[] {
     if (!macro.handoverOk) steps.push("Geser awal penyelesaian agar tidak mendahului serah terima struktur.");
     if (!macro.deadlineOk) steps.push("Perpanjang tenggat pemilik atau percepat salah satu sistem agar durasi bangunan muat.");
   }
+
   if (phase === 2) {
     if (!plan.feasible) steps.push("Perpanjang durasi takt atau longgarkan ruang kerja minimum agar setiap gerbong muat.");
     if (curingConflict(session) && session.sequenceNote.trim().length < 8) {
@@ -183,6 +209,65 @@ function nextSteps(view: View): string[] {
   if (phase === 3 && session.sim?.paused) steps.push("Simulasi dijeda karena ada hambatan. Pilih satu kartu pemulihan di bawah kendali putar.");
   if (phase === 4 && !session.sim) steps.push("Jalankan simulasi lebih dahulu agar laporan punya angka aktual.");
   return steps;
+}
+
+function workshopNotice(session: Session): string {
+  if (session.mode !== "workshop") return "";
+  return `<div class="banner workshop-note"><strong>Mode latihan kelas (Workshop).</strong> Gangguan bersifat tetap; sel terdampak dibatasi selesai paling lama 2 takt agar demo kelas tetap ringkas.</div>`;
+}
+
+function predictionPanel(session: Session): string {
+  const wagons = CONFIGS[session.params.wagonConfig].wagons;
+  return `<fieldset class="learning-checkpoint">
+    <legend>Prediksi cepat sebelum simulasi <span>(opsional)</span></legend>
+    <div class="prediction-grid">
+      <label>Gerbong yang diperkirakan membatasi aliran
+        <select data-prediction="bottleneck">
+          <option value="">Belum memilih</option>
+          ${wagons.map((wagon) => `<option value="${escapeHtml(wagon.id)}" ${session.predictedBottleneckWagonId === wagon.id ? "selected" : ""}>${escapeHtml(wagon.name)}</option>`).join("")}
+        </select>
+      </label>
+      <label>Apakah keterlambatan akan merambat?
+        <select data-prediction="cascade">
+          <option value="" ${!session.predictedCascade ? "selected" : ""}>Belum memilih</option>
+          <option value="ya" ${session.predictedCascade === "ya" ? "selected" : ""}>Ya</option>
+          <option value="tidak" ${session.predictedCascade === "tidak" ? "selected" : ""}>Tidak</option>
+        </select>
+      </label>
+    </div>
+  </fieldset>`;
+}
+
+function alternativeRationale(session: Session): string {
+  if (!session.selectedAlternativeId) return "";
+  const tags = ["Durasi", "Puncak Pekerja", "Keseimbangan Aliran", "Buffer"];
+  return `<fieldset class="learning-checkpoint">
+    <legend>Alasan memilih rencana final <span>(opsional)</span></legend>
+    <div class="reason-tags">${tags.map((tag) => `<label class="check"><input type="checkbox" data-reason-tag="${escapeHtml(tag)}" ${session.alternativeReasonTags.includes(tag) ? "checked" : ""} /> ${tag}</label>`).join("")}</div>
+    <label>Catatan singkat
+      <input type="text" data-alternative-note maxlength="160" value="${escapeHtml(session.alternativeNote)}" placeholder="Apa pertimbangan utama Anda?" />
+    </label>
+  </fieldset>`;
+}
+
+function controlFeedback(session: Session): string {
+  const feedback = session.controlFeedback;
+  if (!feedback) return "";
+  return `<section class="causal-feedback" aria-live="polite">
+    <h3>Umpan balik sebab-akibat · ${escapeHtml(ACTION_COPY[feedback.action].title)}</h3>
+    <p><strong>Gangguan:</strong> ${escapeHtml(feedback.disturbance ? `${DISTURBANCE_TITLE[feedback.disturbance]} pada ${feedback.cellLabel}` : feedback.cellLabel)}. ${escapeHtml(feedback.reason)}</p>
+    <p><strong>Sel terdampak:</strong> ${escapeHtml(feedback.cellEffect)}</p>
+    <p><strong>Aliran hilir:</strong> ${escapeHtml(feedback.flowEffect)}</p>
+    <p><strong>Sumber daya / pekerja:</strong> ${escapeHtml(feedback.resourceEffect)}</p>
+  </section>`;
+}
+
+function priorControlAttempts(session: Session): string {
+  if (session.controlAttempts.length === 0) return "";
+  return `<details class="attempt-history">
+    <summary>Percobaan kendali tersimpan (${session.controlAttempts.length})</summary>
+    <ol>${session.controlAttempts.map((attempt) => `<li>${escapeHtml(ACTION_COPY[attempt.action].title)} · ${escapeHtml(attempt.cellLabel)} · ${formatNumber(attempt.costHok, 1)} HOK; ${escapeHtml(attempt.flowEffect)}</li>`).join("")}</ol>
+  </details>`;
 }
 
 function phaseDone(view: View, phase: Phase): boolean {
@@ -205,7 +290,10 @@ function header(view: View): string {
   return `
     <header class="top">
       <div class="brand">
-        <h1>${APP_NAME}</h1>
+        <div class="brand-title">
+          <img class="brand-logo" src="./favicon.svg" alt="" width="32" height="32" />
+          <h1>${APP_NAME}</h1>
+        </div>
         <p class="lede">${APP_SUBTITLE}</p>
       </div>
       <div class="top-actions">
@@ -366,7 +454,7 @@ function wagonPills(session: Session): string {
 }
 
 function inspector(view: View): string {
-  if (!view.selectedId) return `<aside class="inspector"><p>Klik satu sel pada kereta untuk melihat detail gerbong, zona, regu, dan pemanfaatan.</p></aside>`;
+  if (!view.selectedId) return "";
   const plan = buildPlan(view.session.params, view.session.commitments);
   const planCell = plan.cells.find((c) => c.id === view.selectedId);
   const simCell = view.session.sim?.cells.find((c) => c.id === view.selectedId);
@@ -391,6 +479,7 @@ function inspector(view: View): string {
 function phase2(view: View): string {
   const { session } = view;
   const plan = buildPlan(session.params, session.commitments);
+  const hasSelectedCell = Boolean(view.selectedId && plan.cells.some((cell) => cell.id === view.selectedId));
   const crowd = crowding(session);
   const shortest = minTakt(session.params);
   const curing = curingConflict(session);
@@ -427,6 +516,7 @@ function phase2(view: View): string {
     .join("");
   return `
     <section class="panel">
+      ${workshopNotice(session)}
       <div class="controls">
         <div>
           <h2>Paket kerja</h2>
@@ -463,7 +553,7 @@ function phase2(view: View): string {
           : `<div class="banner ok">Pengerasan 7 hari selesai sebelum lantai berikutnya mulai.</div>`
       }
       <div class="legend-row">${legend}</div>
-      <div class="workbench">
+      <div class="workbench ${hasSelectedCell ? "has-inspector" : ""}">
         <div class="train-wrap">
           ${trainPlan(plan, view.focusWagon, view.selectedId)}
           <h2 class="hist-title">Pekerja per takt</h2>
@@ -475,7 +565,10 @@ function phase2(view: View): string {
         <button data-act="save-alt">Simpan Alternatif</button>
         <button data-act="lock-start">Kunci Rencana &amp; Mulai Simulasi</button>
       </div>
+      ${session.alternativeSaveNotice ? `<p class="save-notice" role="status">${escapeHtml(session.alternativeSaveNotice)}</p>` : ""}
       <div class="alts">${alts || `<p class="hint">Belum ada alternatif. Simpan rancangan saat ini untuk dibandingkan.</p>`}</div>
+      ${alternativeRationale(session)}
+      ${predictionPanel(session)}
     </section>`;
 }
 
@@ -498,7 +591,7 @@ function kpiStrip(session: Session): string {
     ["Takt Tepat Waktu", `${formatNumber(onTime.ratio * 100, 1)}%`, `Dari ${onTime.finished} sel ber-regu yang sudah selesai`],
     ["Zona Aktif", formatNumber(m.wip, 0), "Zona yang sedang dikerjakan"],
     ["Total HOK", formatNumber(m.hokUsed, 1), "Hari orang kerja terpakai"],
-    ["HOK Tunggu Dihemat", formatNumber(m.hokWaitingSaved, 1), "Dari menahan wagon hilir"],
+    ["HOK Tunggu Dihemat", formatNumber(m.hokWaitingSaved, 1), "Dari menahan gerbong hilir"],
   ];
   return `<div class="kpis">${cards
     .map(([k, v, hint]) => `<article title="${hint}"><span>${k}</span><strong>${v}</strong><small>${hint}</small></article>`)
@@ -559,7 +652,9 @@ function phase3(view: View): string {
   const sim = liveSim(view);
   if (!sim) {
     return `<section class="panel">
+      ${workshopNotice(view.session)}
       ${experimentControls(view)}
+      ${predictionPanel(view.session)}
       <p>Kunci rencana di Fase 2 untuk membuka papan kendali.</p>
       <button data-act="goto-2">Kembali merancang kereta</button>
     </section>`;
@@ -569,8 +664,10 @@ function phase3(view: View): string {
   const remaining = bufferRemainingOf(sim, view.session.params);
   return `
     <section class="panel">
+      ${workshopNotice(view.session)}
       ${kpiStrip(view.session)}
       ${experimentControls(view, true)}
+      ${sim.takt === 0 ? predictionPanel(view.session) : ""}
       <p class="buffer-quota">Sisa buffer: ${remaining} dari ${view.session.params.buffer_takt} takt</p>
       <div class="playbar">
         <button data-act="step" ${sim.paused || sim.finished ? "disabled" : ""}>+1 Takt</button>
@@ -581,8 +678,11 @@ function phase3(view: View): string {
           <span>Takt ${takt} dari ${sim.takt}</span>
         </label>
         <button class="ghost" data-act="auto-cascade">${view.session.autoCascade ? "Hentikan lanjut otomatis efek rambat" : "Lanjutkan efek rambat otomatis"}</button>
+        ${view.session.controlReplay ? `<button class="secondary" data-act="replay-disturbance">Ulang dari kondisi gangguan untuk coba tindakan lain</button>` : ""}
       </div>
       ${sim.paused ? actionCards(view.session) : ""}
+      ${controlFeedback(view.session)}
+      ${priorControlAttempts(view.session)}
       <div class="twin">
         <div>
           <h2>Peta zona hidup</h2>
@@ -607,17 +707,19 @@ function reflectionTakeaways(session: Session): string[] {
   const used = sim.actions.filter((a) => a.code === "TK3").length;
   const saved = sim.hokWaitingSaved;
   const plan = buildPlan(session.params, session.commitments);
-  const alt = session.alternatives[0];
+  const alt =
+    session.alternatives.find((candidate) => candidate.id === session.selectedAlternativeId) ??
+    session.alternatives[0];
   const bufferLine =
     session.params.buffer_takt <= 0
       ? "Rencana tidak menyediakan buffer waktu, sehingga keterlambatan harus diserap pengungkit lain atau diterima."
       : used > 0
-        ? `Buffer waktu terpakai ${used} kali dari kuota ${session.params.buffer_takt} takt. Cadangan itu menahan rambatan ke wagon hilir.`
+        ? `Buffer waktu terpakai ${used} kali dari kuota ${session.params.buffer_takt} takt. Cadangan itu menahan rambatan ke gerbong hilir.`
         : `Buffer waktu ${session.params.buffer_takt} takt disiapkan, tetapi tidak terpakai pada sesi ini.`;
   const holdLine =
     saved > 0
-      ? `Menahan wagon hilir menghemat ${formatNumber(saved, 1)} HOK menunggu.`
-      : "Tidak ada HOK menunggu yang dihemat karena wagon hilir tidak ditahan.";
+      ? `Menahan gerbong hilir menghemat ${formatNumber(saved, 1)} HOK menunggu.`
+      : "Tidak ada HOK menunggu yang dihemat karena gerbong hilir tidak ditahan.";
   const altLine = alt
     ? `Dibanding alternatif tersimpan (${alt.summary.D} hari, puncak ${formatNumber(alt.summary.peak, 1)}), rencana terkunci berdurasi ${plan.D} hari dengan puncak ${formatNumber(plan.peak, 1)}.`
     : `Belum ada alternatif Fase 2 yang disimpan. Rencana terkunci berdurasi ${plan.D} hari dengan puncak ${formatNumber(plan.peak, 1)} pekerja.`;
@@ -644,8 +746,10 @@ function phase4(view: View): string {
   const log = session.sim?.log ?? [];
   const crewed = session.sim?.cells.filter((c) => !c.technical) ?? [];
   const onTimeHint = `Penyebut Takt Tepat Waktu adalah seluruh ${crewed.length || plan.cells.filter((c) => !c.technical).length} sel ber-regu pada rencana, termasuk yang belum selesai.`;
+  const prediction = report.prediction;
   return `
     <section class="panel">
+      ${workshopNotice(session)}
       ${
         session.sim && !finished
           ? `<div class="banner warn"><strong>Simulasi belum selesai (berhenti di Takt ${session.sim.takt}).</strong> Hari selesai dan deviasi akhir ditahan sampai kereta selesai, agar angka tidak menyesatkan.</div>`
@@ -662,7 +766,7 @@ function phase4(view: View): string {
           <tbody>
             <tr><td>Durasi / hari selesai</td><td>${plan.D} hari</td><td>${finished && m ? `${formatNumber(m.finishDay, 0)} hari` : "–"}</td><td>${finished && m ? `${deltaLabel(m.finishDay, plan.D, 0)} hari` : "–"}</td></tr>
             <tr><td>Deviasi akhir</td><td>0 hari</td><td>${finished && m ? `${formatNumber(m.deviationDays, 1)} hari` : "–"}</td><td>${finished && m ? `${deltaLabel(m.deviationDays, 0, 1)} hari` : "–"}</td></tr>
-            <tr><td>Puncak pekerja</td><td>${formatNumber(plan.peak, 1)}</td><td>${finished ? formatNumber(plan.peak, 1) : "–"}</td><td>${finished ? "rencana terkunci" : "–"}</td></tr>
+            <tr><td>Puncak pekerja</td><td>${formatNumber(plan.peak, 1)}</td><td>${finished && m?.peakWorkers !== null && m?.peakWorkers !== undefined ? formatNumber(m.peakWorkers, 1) : "–"}</td><td>${finished && m?.peakWorkers !== null && m?.peakWorkers !== undefined ? deltaLabel(m.peakWorkers, plan.peak, 1) : "–"}</td></tr>
             <tr><td>Total HOK</td><td>${formatNumber(plan.hokTotal, 1)}</td><td>${finished && m ? formatNumber(m.hokUsed, 1) : "–"}</td><td>${finished && m ? deltaLabel(m.hokUsed, plan.hokTotal, 1) : "–"}</td></tr>
             <tr><td>HOK menunggu dihemat</td><td>0,0</td><td>${finished && m ? formatNumber(m.hokWaitingSaved, 1) : "–"}</td><td>${finished && m ? `+${formatNumber(m.hokWaitingSaved, 1)}` : "–"}</td></tr>
             <tr><td>Takt tepat waktu</td><td>100%</td><td>${finished && m ? `${formatNumber(m.onTimeRatio * 100, 1)}%` : "–"}</td><td>${finished && m ? `${deltaLabel(m.onTimeRatio * 100, 100, 1)} poin` : "–"}</td></tr>
@@ -671,11 +775,36 @@ function phase4(view: View): string {
           </tbody>
         </table>
       </div>
+      <section class="learning-debrief">
+        <h2>Prediksi vs Aktual</h2>
+        <div class="table-wrap"><table class="compare">
+          <thead><tr><th>Hal yang diprediksi</th><th>Prediksi</th><th>Aktual</th></tr></thead>
+          <tbody>
+            <tr><td>Gerbong pembatas aliran</td><td>${escapeHtml(prediction.bottleneckWagon ?? "Belum diisi")}</td><td>${escapeHtml(finished ? prediction.actualBottleneckWagon ?? "Tidak ada keterlambatan" : "Belum tersedia")}</td></tr>
+            <tr><td>Gangguan merambat</td><td>${escapeHtml(prediction.cascade || "Belum diisi")}</td><td>${finished ? prediction.actualCascade ? "Ya" : "Tidak" : "Belum tersedia"}</td></tr>
+          </tbody>
+        </table></div>
+        <p><strong>Alasan alternatif:</strong> ${escapeHtml(report.alternative.reasons.join(", ") || "Tidak dicatat")}${report.alternative.note ? ` · ${escapeHtml(report.alternative.note)}` : ""}</p>
+      </section>
+      ${
+        report.controlAttempts.length
+          ? `<section class="learning-debrief">
+              <h2>Dampak tindakan kendali</h2>
+              <div class="table-wrap"><table class="compare">
+                <thead><tr><th>Tindakan / sel</th><th>Efek aliran</th><th>Sumber daya / pekerja</th></tr></thead>
+                <tbody>${report.controlAttempts.map((attempt) => `<tr><td>${escapeHtml(ACTION_COPY[attempt.action].title)} · ${escapeHtml(attempt.cellLabel)}</td><td>${escapeHtml(attempt.flowEffect)}</td><td>${escapeHtml(attempt.resourceEffect)}</td></tr>`).join("")}</tbody>
+              </table></div>
+            </section>`
+          : ""
+      }
       ${
         finished
           ? `<h2>Catatan refleksi</h2><ol class="takeaways">${reflectionTakeaways(session).map((line) => `<li>${escapeHtml(line)}</li>`).join("")}</ol>`
           : ""
       }
+      <label class="reflection-field">Catatan refleksi (opsional)
+        <textarea data-reflection-note rows="2" maxlength="300" placeholder="Apa yang akan Anda pertahankan atau ubah pada rencana/kendali berikutnya?">${escapeHtml(session.reflectionNote)}</textarea>
+      </label>
       <h2>Catatan kejadian</h2>
       <ol class="log">${log.slice(-24).map((line) => `<li>${escapeHtml(plainText(line))}</li>`).join("") || "<li>Belum ada kejadian.</li>"}</ol>
       <h2>Ekspor</h2>
@@ -700,7 +829,12 @@ function phase4(view: View): string {
     </section>`;
 }
 
-function render(root: HTMLElement, view: View): void {
+function usageStatsLabel(stats: UsageStats): string {
+  const formatCount = (count: number | null) => count === null ? "—" : count.toLocaleString("id-ID");
+  return `Pengunjung: ${formatCount(stats.visits)} · Simulasi dijalankan: ${formatCount(stats.simulations)}`;
+}
+
+function render(root: HTMLElement, view: View, stats: UsageStats): void {
   const body = view.phase === 1 ? phase1(view) : view.phase === 2 ? phase2(view) : view.phase === 3 ? phase3(view) : phase4(view);
   const steps = nextSteps(view);
   root.innerHTML = `
@@ -709,7 +843,10 @@ function render(root: HTMLElement, view: View): void {
       ${steps.map((s) => `<p class="need">${escapeHtml(s)}</p>`).join("")}
       ${body}
     </main>
-    <footer><p>${APP_NAME} · ${APP_SUBTITLE}.</p></footer>
+    <footer>
+      <p>${APP_NAME} · ${APP_SUBTITLE}.</p>
+      <p class="usage-stats" data-usage-stats aria-live="polite">${usageStatsLabel(stats)}</p>
+    </footer>
     ${view.infoOpen ? infoModal() : ""}`;
 }
 
@@ -720,7 +857,17 @@ function readNumber(input: HTMLInputElement): number | null {
 }
 
 function resetPlan(session: Session): Session {
-  return { ...session, sim: null, baselineLocked: false };
+  return {
+    ...session,
+    sim: null,
+    baselineLocked: false,
+    alternativeSaveNotice: "",
+    predictedBottleneckWagonId: "",
+    predictedCascade: "",
+    controlReplay: null,
+    controlFeedback: null,
+    controlAttempts: [],
+  };
 }
 
 const EXPERIMENT_KEYS = new Set(["p_g1", "p_g2", "p_g3", "p_g4", "use_dice", "zones_independent", "seed", "replications"]);
@@ -728,6 +875,9 @@ const EXPERIMENT_KEYS = new Set(["p_g1", "p_g2", "p_g3", "p_g4", "use_dice", "zo
 export function mountApp(root: HTMLElement | null): void {
   if (!root) return;
   let view = loadView();
+  let usageStats: UsageStats = { visits: null, simulations: null };
+  let simulationHitRevision = 0;
+  let hasSimulationHitValue = false;
   let timer: number | null = null;
   const snapshots: SimState[] = view.session.sim ? [view.session.sim] : [];
 
@@ -741,7 +891,7 @@ export function mountApp(root: HTMLElement | null): void {
 
   const paint = () => {
     saveView(view);
-    render(root, view);
+    render(root, view, usageStats);
     if (view.phase === 3 && view.session.sim?.paused) {
       document.getElementById("roadblock")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
     }
@@ -749,6 +899,17 @@ export function mountApp(root: HTMLElement | null): void {
 
   const remember = () => {
     if (view.session.sim) snapshots.push(structuredClone(view.session.sim));
+  };
+
+  const recordSimulationStart = () => {
+    const hitRevision = ++simulationHitRevision;
+    void incrementSimulationCount().then((count) => {
+      if (count === null || hitRevision !== simulationHitRevision) return;
+      hasSimulationHitValue = true;
+      usageStats = { ...usageStats, simulations: count };
+      const statsLine = root.querySelector<HTMLElement>("[data-usage-stats]");
+      if (statsLine) statsLine.textContent = usageStatsLabel(usageStats);
+    });
   };
 
   const switchPathway = (pathway: Pathway) => {
@@ -760,6 +921,7 @@ export function mountApp(root: HTMLElement | null): void {
     view.replication = null;
     snapshots.length = 0;
     if (view.session.sim) snapshots.push(view.session.sim);
+    if (pathway === "gangguan" && view.session.sim) recordSimulationStart();
     paint();
   };
 
@@ -801,7 +963,12 @@ export function mountApp(root: HTMLElement | null): void {
       for (const wagon of CONFIGS[wagonConfig].wagons) {
         commitments[wagon.id] = { wagonId: wagon.id, heads: 0, outputFactor: 1, source: "AHSP", acceptedAhsp: true };
       }
-      view.session = resetPlan({ ...view.session, params: { ...view.session.params, wagonConfig }, commitments });
+      view.session = resetPlan({
+        ...view.session,
+        params: { ...view.session.params, wagonConfig },
+        commitments,
+        predictedBottleneckWagonId: "",
+      });
       paint();
       return;
     }
@@ -815,9 +982,27 @@ export function mountApp(root: HTMLElement | null): void {
     if (pick?.dataset.pick) {
       const alt = view.session.alternatives.find((a) => a.id === pick.dataset.pick);
       if (alt) {
+        const commitments = Object.fromEntries(
+          CONFIGS[alt.wagonConfig].wagons.map((wagon) => {
+            const current = view.session.commitments[wagon.id];
+            return [
+              wagon.id,
+              {
+                wagonId: wagon.id,
+                heads: current?.heads ?? 0,
+                outputFactor: alt.outputFactors?.[wagon.id] ?? current?.outputFactor ?? 1,
+                source: current?.source ?? "AHSP",
+                acceptedAhsp: current?.acceptedAhsp ?? true,
+              },
+            ];
+          }),
+        );
         view.session = resetPlan({
           ...view.session,
           selectedAlternativeId: alt.id,
+          alternativeReasonTags: [],
+          alternativeNote: "",
+          commitments,
           params: { ...view.session.params, T: alt.T, wagonConfig: alt.wagonConfig, s_min: alt.s_min, buffer_takt: alt.buffer_takt },
         });
       }
@@ -827,7 +1012,18 @@ export function mountApp(root: HTMLElement | null): void {
     const action = target.closest<HTMLButtonElement>("[data-action]");
     if (action?.dataset.action && view.session.sim?.triggerCellId) {
       if (action.disabled) return;
-      view.session = applyAction(view.session, action.dataset.action as ActionCode, view.session.sim.triggerCellId);
+      const triggerCellId = view.session.sim.triggerCellId;
+      const before = structuredClone(view.session.sim);
+      const applied = applyAction(view.session, action.dataset.action as ActionCode, triggerCellId);
+      const feedback = buildControlFeedback(before, applied.sim!, view.session.params);
+      view.session = feedback
+        ? {
+            ...applied,
+            controlReplay: before,
+            controlFeedback: feedback,
+            controlAttempts: [...view.session.controlAttempts, feedback],
+          }
+        : applied;
       remember();
       view.viewTakt = view.session.sim?.takt ?? null;
       paint();
@@ -861,6 +1057,7 @@ export function mountApp(root: HTMLElement | null): void {
         view.session = { ...view.session, jumpWarnings: steps };
       } else {
         view.session = startExecution({ ...view.session, baselineLocked: true, bufferRecorded: true });
+        if (view.session.sim) recordSimulationStart();
         snapshots.length = 0;
         if (view.session.sim) snapshots.push(view.session.sim);
         view.phase = 3;
@@ -897,6 +1094,13 @@ export function mountApp(root: HTMLElement | null): void {
       if (view.session.sim) snapshots.push(view.session.sim);
       view.viewTakt = 0;
     }
+    if (act === "replay-disturbance" && view.session.controlReplay) {
+      stopPlay();
+      view.session = replayControlPoint(view.session);
+      snapshots.length = 0;
+      if (view.session.sim) snapshots.push(view.session.sim);
+      view.viewTakt = view.session.sim?.takt ?? null;
+    }
     if (act === "auto-cascade") view.session = setAutoCascade(view.session, !view.session.autoCascade);
     if (act === "copy-text") navigator.clipboard?.writeText(reportText(reportForExport(view.session))).catch(() => undefined);
     if (act === "download-text") download("takt-sim-hasil.txt", reportText(reportForExport(view.session)), "text/plain");
@@ -905,6 +1109,20 @@ export function mountApp(root: HTMLElement | null): void {
       view.replication = runReplication(view.session.params, "lanjutan", view.session.commitments, Math.max(1, view.session.params.replications));
     }
     paint();
+  });
+
+  root.addEventListener("input", (event) => {
+    const target = event.target;
+    if (!(target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement)) return;
+    if (target.hasAttribute("data-alternative-note")) {
+      view.session = { ...view.session, alternativeNote: target.value };
+      saveView(view);
+    } else if (target.hasAttribute("data-reflection-note")) {
+      view.session = { ...view.session, reflectionNote: target.value };
+      saveView(view);
+      const exportPreview = root.querySelector<HTMLElement>("#export-text");
+      if (exportPreview) exportPreview.textContent = reportText(reportForExport(view.session));
+    }
   });
 
   root.addEventListener("change", (event) => {
@@ -928,6 +1146,42 @@ export function mountApp(root: HTMLElement | null): void {
     if (target.dataset.act === "scrub") {
       view.viewTakt = Number((target as HTMLInputElement).value);
       paint();
+      return;
+    }
+    if (target.dataset.prediction === "bottleneck") {
+      view.session = { ...view.session, predictedBottleneckWagonId: target.value };
+      paint();
+      return;
+    }
+    if (target.dataset.prediction === "cascade") {
+      const value = target.value;
+      view.session = {
+        ...view.session,
+        predictedCascade: value === "ya" || value === "tidak" ? value : "",
+      };
+      paint();
+      return;
+    }
+    if (target.dataset.reasonTag) {
+      const tag = target.dataset.reasonTag;
+      const checked = (target as HTMLInputElement).checked;
+      const tags = new Set(view.session.alternativeReasonTags);
+      if (checked) tags.add(tag);
+      else tags.delete(tag);
+      view.session = { ...view.session, alternativeReasonTags: [...tags] };
+      paint();
+      return;
+    }
+    if (target.hasAttribute("data-alternative-note")) {
+      view.session = { ...view.session, alternativeNote: target.value };
+      saveView(view);
+      return;
+    }
+    if (target.hasAttribute("data-reflection-note")) {
+      view.session = { ...view.session, reflectionNote: target.value };
+      saveView(view);
+      const exportPreview = root.querySelector<HTMLElement>("#export-text");
+      if (exportPreview) exportPreview.textContent = reportText(reportForExport(view.session));
       return;
     }
     if (target.dataset.commit) {
@@ -963,4 +1217,12 @@ export function mountApp(root: HTMLElement | null): void {
   });
 
   paint();
+  void loadUsageStats().then((stats) => {
+    usageStats = {
+      visits: stats.visits,
+      simulations: hasSimulationHitValue ? usageStats.simulations : stats.simulations,
+    };
+    const statsLine = root.querySelector<HTMLElement>("[data-usage-stats]");
+    if (statsLine) statsLine.textContent = usageStatsLabel(usageStats);
+  });
 }

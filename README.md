@@ -18,5 +18,7 @@ npm run preview
 - Antarmuka empat fase ada di `src/ui`.
 - Kunci kuantitas ada di `fixtures/denah_volume_hasil.json`.
 - Catatan model dan keputusan ada di `docs/`.
+- Checkpoint prediksi, alasan alternatif, umpan balik kendali, dan catatan refleksi bersifat opsional; navigasi fase tetap bebas.
+- Mode Workshop memakai gangguan tetap dan membatasi penyelesaian sel terdampak paling lama dua takt untuk latihan kelas.
 
 Buka **Info Model** di kepala halaman untuk asumsi, AHSP 2026, dan batas model ajar.

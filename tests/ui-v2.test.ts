@@ -30,6 +30,7 @@ const uiFiles = [
   "src/styles.css",
   "index.html",
 ].map((path) => readFileSync(new URL(`../${path}`, import.meta.url), "utf8"));
+const faviconSvg = readFileSync(new URL("../public/favicon.svg", import.meta.url), "utf8");
 
 const leaked = [
   /\bP0\b/,
@@ -52,12 +53,60 @@ const leaked = [
 ];
 
 describe("Takt Sim v2", () => {
+  it("memasang logo SVG yang sama di header dan favicon", () => {
+    expect(uiFiles[4]).toContain('<link rel="icon" type="image/svg+xml" href="/favicon.svg" />');
+    expect(uiFiles[0]).toContain('<img class="brand-logo" src="./favicon.svg" alt="" width="32" height="32" />');
+    expect(faviconSvg).toContain('viewBox="0 0 48 48"');
+    expect(faviconSvg).toContain('fill="#c85a23"');
+    expect(faviconSvg).toContain('fill="#b78016"');
+    expect(faviconSvg).toContain('fill="#2563a8"');
+    expect(faviconSvg).toContain('fill="#2d8a5b"');
+  });
+
+  it("menggambarkan pola takt dengan blok seragam bertangga diagonal dan urutan warna konsisten", () => {
+    const blocks = [...faviconSvg.matchAll(/<rect x="(\d+)" y="(\d+)" width="(\d+)" height="(\d+)" fill="(#[\da-f]+)"\/>/gi)]
+      .map(([, x, y, width, height, fill]) => ({
+        x: Number(x),
+        y: Number(y),
+        width: Number(width),
+        height: Number(height),
+        fill: fill!.toLowerCase(),
+      }));
+    const rowYs = [...new Set(blocks.map((block) => block.y))].sort((a, b) => a - b);
+    const rows = rowYs.map((y) =>
+      blocks.filter((block) => block.y === y).sort((a, b) => a.x - b.x),
+    );
+
+    expect(blocks).toHaveLength(12);
+    expect(new Set(blocks.map((block) => `${block.width}x${block.height}`))).toEqual(new Set(["5x5"]));
+    expect(rows.map((row) => row.map((block) => block.x))).toEqual([
+      [4, 11, 18, 25],
+      [11, 18, 25, 32],
+      [18, 25, 32, 39],
+    ]);
+    for (const row of rows) {
+      expect(row.map((block) => block.fill)).toEqual(["#c85a23", "#b78016", "#2563a8", "#2d8a5b"]);
+    }
+  });
+
+  it("menampilkan statistik penggunaan yang dapat gagal secara halus dan dilewati service worker", () => {
+    expect(uiFiles[0]).toContain("Pengunjung:");
+    expect(uiFiles[0]).toContain("Simulasi dijalankan:");
+    expect(uiFiles[0]).toContain('data-usage-stats aria-live="polite"');
+    expect(uiFiles[0]).toContain('if (pathway === "gangguan" && view.session.sim) recordSimulationStart()');
+    const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
+    expect(sw).toContain("if (new URL(request.url).origin !== self.location.origin) return;");
+  });
+
   it("membuka kasus rusun dan komitmen AHSP tanpa tombol upacara", () => {
     const session = createV2Session("workshop", "P0");
     expect(session.caseLoaded).toBe(true);
     expect(session.systemsDefined).toBe(true);
     expect(Object.keys(session.commitments).length).toBe(4);
     expect(session.zoneNote.length).toBeGreaterThan(8);
+    expect(session.predictedBottleneckWagonId).toBe("");
+    expect(session.predictedCascade).toBe("");
+    expect(session.controlAttempts).toEqual([]);
     const plan = buildPlan(session.params, session.commitments);
     expect(plan.Z).toBe(15);
     expect(new Set(plan.cells.map((c) => c.zoneIndex)).size).toBe(15);
@@ -92,15 +141,46 @@ describe("Takt Sim v2", () => {
     expect(ZONE_LABEL.Tangga).toContain("Tangga");
   });
 
+  it("menyediakan checkpoint dan debrief opsional tanpa mengunci navigasi atau mengganti Rawat", () => {
+    const app = readFileSync(new URL("../src/ui/app.ts", import.meta.url), "utf8");
+    expect(app).toContain("Prediksi cepat sebelum simulasi");
+    expect(app).toContain("Alasan memilih rencana final");
+    expect(app).toContain("Ulang dari kondisi gangguan");
+    expect(app).toContain("Prediksi vs Aktual");
+    expect(app).toContain("Gerbong yang diperkirakan membatasi aliran");
+    expect(app).toContain('if (!session.selectedAlternativeId) return ""');
+    expect(app).not.toContain('pathway !== "penuh" || !session.selectedAlternativeId');
+    expect(app).toContain("Catatan refleksi (opsional)");
+    expect(app).toContain("paling lama 2 takt");
+    expect(app).toContain('view.phase = Number(phaseBtn.dataset.phase) as Phase');
+    expect(app).toContain("workbench ${hasSelectedCell ? \"has-inspector\" : \"\"}");
+    expect(app).toContain("outputFactor: alt.outputFactors?.[wagon.id]");
+    expect(app).toContain('root.addEventListener("input"');
+    const inputHandler = app.split('root.addEventListener("input"')[1]?.split('root.addEventListener("change"')[0] ?? "";
+    expect(inputHandler).toContain("saveView(view)");
+    expect(inputHandler).not.toContain("paint()");
+    const noteChangeBlock = app
+      .split('if (target.hasAttribute("data-alternative-note"))')[2]
+      ?.split("if (target.dataset.commit)")[0] ?? "";
+    expect(noteChangeBlock).toContain("saveView(view)");
+    expect(noteChangeBlock).not.toContain("paint()");
+    expect(app).not.toMatch(/wagon hilir/i);
+    const control = readFileSync(new URL("../src/engine/control.ts", import.meta.url), "utf8");
+    expect(control).not.toMatch(/wagon hilir|wagon\/zona/i);
+    expect(CURING_BAR_LABEL).toBe("Rawat");
+    expect(CURING_LEGEND_LABEL).toBe("Rawat beton");
+    expect(uiFiles.find((_, index) => index === 3)).toContain(".workbench:not(.has-inspector)");
+  });
+
   it("menandai batang perawatan beton sebagai Rawat dan menjelaskan warnanya di legenda", () => {
     expect(CURING_BAR_LABEL).toBe("Rawat");
     expect(shortWagonName("Pengerasan")).toBe("Rawat");
     expect(trainBarLabel(true, "Pengerasan")).toBe("Rawat");
-    expect(CURING_LEGEND_LABEL).toBe("Perawatan beton (curing)");
+    expect(CURING_LEGEND_LABEL).toBe("Rawat beton");
     expect(WAGON_COLOR.cure).toBe("#718096");
     const legend = trainLegendItems("K4");
-    expect(legend.at(-1)).toEqual({ id: "cure", name: "Perawatan beton (curing)" });
-    expect(legend.map((item) => item.name)).toContain("Perawatan beton (curing)");
+    expect(legend.at(-1)).toEqual({ id: "cure", name: "Rawat beton" });
+    expect(legend.map((item) => item.name)).toContain("Rawat beton");
 
     const session = createV2Session("workshop", "P0");
     const plan = buildPlan(session.params, session.commitments);

@@ -3,7 +3,7 @@ import { changedParams } from "./defaults";
 import { CONFIGS } from "./labour";
 import { bundleMetrics } from "./metrics";
 import { buildPlan } from "./takt";
-import type { ActionCode, CycleName, DisturbanceCode, Session, ZoneCode } from "./types";
+import type { ActionCode, ControlFeedback, CycleName, DisturbanceCode, Session, ZoneCode } from "./types";
 
 const FLOOR_LABEL: Record<CycleName, string> = {
   "Lantai 2": "Lantai 1",
@@ -29,7 +29,7 @@ const ACTION_TITLE: Record<ActionCode, string> = {
   TK1a: "Tambah regu siaga",
   TK1b: "Mobilisasi regu dari luar",
   TK3: "Pakai buffer waktu",
-  TK4: "Tahan wagon hilir",
+  TK4: "Tahan gerbong berikutnya",
   TK5: "Susun ulang zona",
   TK6: "Terima dan laporkan",
 };
@@ -105,19 +105,46 @@ export interface ReportModel {
     hokUsed: number;
     hokAction: number;
     hokWaitingSaved: number;
+    peakWorkers: number | null;
     costRp: number | null;
     finishDay: number;
     plannedDay: number;
   } | null;
   productivity: { wagon: string; ahsp: string; tim: string; terukur: string }[];
   actions: { code: string; cellId: string; disturbance: string; note: string; costHok: number }[];
+  controlAttempts: ControlFeedback[];
+  prediction: {
+    bottleneckWagon: string | null;
+    actualBottleneckWagon: string | null;
+    cascade: "" | "ya" | "tidak";
+    actualCascade: boolean | null;
+  };
+  alternative: { reasons: string[]; note: string };
+  reflectionNote: string;
   planLine: string;
   incomplete: boolean;
 }
 
+function actualBottleneckWagon(session: Session): string | null {
+  const sim = session.sim;
+  if (!sim) return null;
+  let worst: { wagonId: string; slip: number } | null = null;
+  for (const cell of sim.cells) {
+    if (cell.technical) continue;
+    const plannedFinish = cell.plannedStart + cell.plannedSpan;
+    const slip = cell.actualFinish !== null
+      ? cell.actualFinish - plannedFinish
+      : Math.max(0, sim.takt - plannedFinish);
+    if (slip > 0 && (!worst || slip > worst.slip)) worst = { wagonId: cell.wagonId, slip };
+  }
+  if (!worst) return null;
+  return CONFIGS[session.params.wagonConfig].wagons.find((wagon) => wagon.id === worst?.wagonId)?.name ?? null;
+}
+
 export function buildReport(session: Session, stampedAt = new Date().toISOString()): ReportModel {
   const plan = buildPlan(session.params, session.commitments);
-  const incomplete = Boolean(session.sim && !session.sim.finished);
+  const finished = Boolean(session.sim?.finished);
+  const incomplete = Boolean(session.sim && !finished);
   const metrics = session.sim ? bundleMetrics(session.sim, session.params) : null;
   const productivity = CONFIGS[session.params.wagonConfig].wagons.map((wagon) => {
     const commitment = session.commitments[wagon.id];
@@ -149,6 +176,20 @@ export function buildReport(session: Session, stampedAt = new Date().toISOString
       note: a.note,
       costHok: a.costHok,
     })),
+    controlAttempts: session.controlAttempts ?? [],
+    prediction: {
+      bottleneckWagon: session.predictedBottleneckWagonId
+        ? CONFIGS[session.params.wagonConfig].wagons.find((wagon) => wagon.id === session.predictedBottleneckWagonId)?.name ?? null
+        : null,
+      actualBottleneckWagon: finished ? actualBottleneckWagon(session) : null,
+      cascade: session.predictedCascade,
+      actualCascade: finished ? session.sim!.log.some((line) => line.includes("efek rambat")) : null,
+    },
+    alternative: {
+      reasons: session.alternativeReasonTags ?? [],
+      note: session.alternativeNote ?? "",
+    },
+    reflectionNote: session.reflectionNote ?? "",
     planLine: `Durasi takt ${plan.T} hari; ${plan.crewedWagons} paket kerja; ${plan.Z} zona; durasi ${plan.D} hari; ruang kerja ${formatNumber(plan.s_min, 1)} m²/orang`,
     incomplete,
   };
@@ -161,6 +202,11 @@ export function reportText(report: ReportModel): string {
     `Mode: ${report.mode}`,
     `Stempel waktu: ${report.stampedAt}`,
     `Rencana: ${report.planLine}`,
+    "Prediksi vs Aktual:",
+    `- Gerbong pembatas aliran: prediksi ${report.prediction.bottleneckWagon ?? "belum diisi"}; aktual ${report.prediction.actualBottleneckWagon ?? (report.metrics && !report.incomplete ? "tidak ada keterlambatan" : "belum tersedia")}.`,
+    `- Gangguan merambat: prediksi ${report.prediction.cascade || "belum diisi"}; aktual ${report.prediction.actualCascade === null ? "belum tersedia" : report.prediction.actualCascade ? "ya" : "tidak"}.`,
+    `- Alasan memilih alternatif: ${report.alternative.reasons.length ? report.alternative.reasons.join(", ") : "tidak dicatat"}.`,
+    `- Catatan alternatif: ${report.alternative.note || "tidak ada"}.`,
     "Parameter yang berubah dari nilai awal:",
   ];
   if (report.changed.length === 0) lines.push("- tidak ada");
@@ -178,6 +224,7 @@ export function reportText(report: ReportModel): string {
     lines.push(`- Waktu siklus zona: ${m.cycleTimeMean === null ? "belum ada" : formatNumber(m.cycleTimeMean, 2)}`);
     lines.push(`- Zona selesai pada takt terakhir: ${formatNumber(m.throughputLast, 0)}`);
     lines.push(`- Total HOK terpakai: ${formatNumber(m.hokUsed, 2)}`);
+    lines.push(`- Puncak pekerja aktual: ${m.peakWorkers === null ? "belum tersedia" : formatNumber(m.peakWorkers, 1)}`);
     lines.push(`- HOK tindakan: ${formatNumber(m.hokAction, 2)}`);
     lines.push(`- HOK menunggu yang dihemat: ${formatNumber(m.hokWaitingSaved, 2)}`);
     lines.push(`- Hari selesai: ${formatNumber(m.finishDay, 0)}`);
@@ -192,6 +239,15 @@ export function reportText(report: ReportModel): string {
   if (report.actions.length === 0) lines.push("- belum ada");
   for (const a of report.actions) {
     lines.push(`- ${a.code} pada ${a.cellId}; gangguan ${a.disturbance}; biaya ${formatNumber(a.costHok, 2)} HOK; ${a.note}`);
+  }
+  lines.push("Percobaan kendali:");
+  if (report.controlAttempts.length === 0) lines.push("- belum ada");
+  for (const attempt of report.controlAttempts) {
+    lines.push(`- ${ACTION_TITLE[attempt.action]} pada ${attempt.cellLabel}; ${attempt.reason} ${attempt.cellEffect} ${attempt.flowEffect} ${attempt.resourceEffect}`);
+  }
+  lines.push(`Catatan refleksi: ${report.reflectionNote || "tidak diisi"}`);
+  if (report.mode === "Mode Kelas (Workshop)") {
+    lines.push("Catatan Workshop: gangguan tetap; sel terdampak dibatasi selesai paling lama 2 takt untuk latihan kelas.");
   }
   lines.push(DISCLAIMER);
   return lines.join("\n");
@@ -210,6 +266,12 @@ export function reportCsv(report: ReportModel): string {
     ["identitas", "mode", report.mode],
     ["identitas", "stempel", report.stampedAt],
     ["rencana", "ringkas", report.planLine],
+    ["prediksi_vs_aktual", "gerbong_pembatas_prediksi", report.prediction.bottleneckWagon ?? "belum diisi"],
+    ["prediksi_vs_aktual", "gerbong_pembatas_aktual", report.prediction.actualBottleneckWagon ?? (report.metrics && !report.incomplete ? "tidak ada keterlambatan" : "belum tersedia")],
+    ["prediksi_vs_aktual", "rambatan_prediksi", report.prediction.cascade || "belum diisi"],
+    ["prediksi_vs_aktual", "rambatan_aktual", report.prediction.actualCascade === null ? "belum tersedia" : report.prediction.actualCascade ? "ya" : "tidak"],
+    ["alternatif", "alasan", report.alternative.reasons.join("; ") || "tidak dicatat"],
+    ["alternatif", "catatan", report.alternative.note || "tidak ada"],
   ];
   for (const row of report.changed) rows.push(["parameter", row.label, row.value]);
   for (const row of report.productivity) {
@@ -225,12 +287,20 @@ export function reportCsv(report: ReportModel): string {
     rows.push(["metrik", "waktu_siklus", m.cycleTimeMean === null ? "" : formatNumber(m.cycleTimeMean, 2)]);
     rows.push(["metrik", "zona_selesai", formatNumber(m.throughputLast, 0)]);
     rows.push(["metrik", "hok_terpakai", formatNumber(m.hokUsed, 2)]);
+    rows.push(["metrik", "puncak_pekerja_aktual", m.peakWorkers === null ? "belum tersedia" : formatNumber(m.peakWorkers, 1)]);
     rows.push(["metrik", "hok_tindakan", formatNumber(m.hokAction, 2)]);
     rows.push(["metrik", "hok_menunggu_dihemat", formatNumber(m.hokWaitingSaved, 2)]);
     rows.push(["metrik", "hari_selesai", formatNumber(m.finishDay, 0)]);
     rows.push(["metrik", "hari_rencana", formatNumber(m.plannedDay, 0)]);
   }
   for (const a of report.actions) rows.push(["tindakan", a.code, `${a.cellId}; ${a.disturbance}; ${a.note}`]);
+  for (const attempt of report.controlAttempts) {
+    rows.push(["percobaan_kendali", ACTION_TITLE[attempt.action], `${attempt.cellLabel}; ${attempt.reason} ${attempt.cellEffect} ${attempt.flowEffect} ${attempt.resourceEffect}`]);
+  }
+  rows.push(["refleksi", "catatan", report.reflectionNote || "tidak diisi"]);
+  if (report.mode === "Mode Kelas (Workshop)") {
+    rows.push(["mode_latihan", "workshop", "Gangguan tetap; sel terdampak dibatasi selesai paling lama 2 takt untuk latihan kelas"]);
+  }
   rows.push(["catatan", "batas", DISCLAIMER]);
   return rows.map((r) => r.map(csvEscape).join(",")).join("\n");
 }

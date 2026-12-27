@@ -87,7 +87,7 @@ export const WAGON_COLOR: Record<string, string> = {
 /** Label pendek batang perawatan beton di papan kereta takt. */
 export const CURING_BAR_LABEL = "Rawat";
 /** Keterangan legenda warna abu-abu untuk perawatan beton. */
-export const CURING_LEGEND_LABEL = "Perawatan beton (curing)";
+export const CURING_LEGEND_LABEL = "Rawat beton";
 
 export const ACTION_COPY: Record<
   ActionCode,
@@ -103,10 +103,10 @@ export const ACTION_COPY: Record<
   },
   TK3: {
     title: "Pakai buffer waktu",
-    summary: "Serap keterlambatan dengan cadangan waktu. Wagon hilir tidak ikut tertahan oleh sel ini.",
+    summary: "Serap keterlambatan dengan cadangan waktu. Gerbong berikutnya tidak ikut tertahan oleh sel ini.",
   },
   TK4: {
-    title: "Tahan wagon hilir",
+    title: "Tahan gerbong berikutnya",
     summary: "Tunda gerbong berikutnya di zona yang sama agar pekerja tidak menunggu sia-sia.",
   },
   TK5: {

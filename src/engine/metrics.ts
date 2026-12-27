@@ -78,6 +78,14 @@ export function snapshotMetric(sim: SimState, params: Params): TaktMetric {
     hokUsed: sim.hokUsed,
     hokAction: sim.hokAction,
     hokWaitingSaved: sim.hokWaitingSaved,
+    workersActive: sim.cells.reduce((total, cell) => {
+      const workedLastTakt =
+        !cell.technical &&
+        cell.actualStart !== null &&
+        cell.actualStart < sim.takt &&
+        (cell.actualFinish === null || cell.actualFinish >= sim.takt);
+      return workedLastTakt ? total + Math.max(0, cell.n - cell.absent) * cell.heads : total;
+    }, 0),
   };
 }
 
@@ -106,6 +114,9 @@ export function bundleMetrics(sim: SimState, params: Params): MetricBundle {
   const last = sim.history[sim.history.length - 1];
   const hokAction = sim.hokAction;
   const hokUsed = sim.hokUsed;
+  const workerSnapshots = sim.history
+    .map((entry) => entry.workersActive)
+    .filter((workers): workers is number => typeof workers === "number" && Number.isFinite(workers));
   return {
     deviationDays: finishDay - plannedDay,
     onTimeRatio: onTimeRatio(sim.cells),
@@ -115,6 +126,7 @@ export function bundleMetrics(sim: SimState, params: Params): MetricBundle {
     hokUsed,
     hokAction,
     hokWaitingSaved: sim.hokWaitingSaved,
+    peakWorkers: workerSnapshots.length > 0 ? Math.max(...workerSnapshots) : null,
     costRp: params.wage === null ? null : (hokUsed + hokAction) * params.wage,
     finishDay,
     plannedDay,

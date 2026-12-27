@@ -116,9 +116,14 @@ describe("poles sembilan item", () => {
     expect(app).toContain("Hari selesai dan deviasi akhir ditahan");
     expect(app).toContain("Penyebut Takt Tepat Waktu");
     const report = { ...buildReport(session, "2026-12-20T00:00:00.000Z"), metrics: null, incomplete: true };
+    expect(report.prediction.actualBottleneckWagon).toBeNull();
+    expect(report.prediction.actualCascade).toBeNull();
     expect(reportText(report)).toContain("simulasi belum selesai");
+    expect(reportText(report)).toContain("aktual belum tersedia");
     expect(reportText(report)).not.toContain("Deviasi jadwal:");
     expect(reportCsv(report)).toContain("simulasi belum selesai");
+    expect(reportCsv(report)).toContain("prediksi_vs_aktual,gerbong_pembatas_aktual,belum tersedia");
+    expect(reportCsv(report)).toContain("prediksi_vs_aktual,rambatan_aktual,belum tersedia");
   });
 
   it("menggeser batang garis waktu, memakai Rawat, dan menandai keterlambatan", () => {

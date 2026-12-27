@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { describe, expect, it } from "vitest";
 import { crewOf } from "../src/engine/ahsp";
-import { applyAction } from "../src/engine/control";
+import { applyAction, buildControlFeedback } from "../src/engine/control";
 import { defaultParams } from "../src/engine/defaults";
 import { cellKey, computeQuantities, quantityFields, totals } from "../src/engine/denah";
 import { canOpen, evaluateGates } from "../src/engine/gates";
@@ -10,7 +10,7 @@ import { durationSystem } from "../src/engine/macro";
 import { bundleMetrics } from "../src/engine/metrics";
 import { buildReport, formatNumber, reportCsv, reportText } from "../src/engine/report";
 import { createRng, rollInt, SEED_DEFAULT } from "../src/engine/rng";
-import { advanceUntilPause, createSession, openStage, startExecution } from "../src/engine/session";
+import { advanceUntilPause, createSession, createV2Session, makeAlternative, openStage, replayControlPoint, startExecution } from "../src/engine/session";
 import { createSim, preDraw, runReplication, stepSim } from "../src/engine/simulate";
 import { buildPlan, minTakt, zoneBalance } from "../src/engine/takt";
 import { CYCLES, ZONES, type CellQuantity } from "../src/engine/types";
@@ -147,6 +147,43 @@ describe("seed dan replikasi", () => {
   });
 });
 
+describe("alternatif rencana", () => {
+  it("menolak duplikat berdasarkan parameter dan faktor produktivitas", () => {
+    let session = createV2Session("workshop", "P0");
+    session = makeAlternative(session, "Alternatif 1");
+    session = makeAlternative(session, "Duplikat");
+    expect(session.alternatives).toHaveLength(1);
+    expect(session.alternativeSaveNotice).toMatch(/sudah tersimpan/);
+
+    const wagonId = Object.keys(session.commitments)[0]!;
+    const commitment = session.commitments[wagonId]!;
+    session = {
+      ...session,
+      commitments: {
+        ...session.commitments,
+        [wagonId]: { ...commitment, outputFactor: commitment.outputFactor + 0.1 },
+      },
+    };
+    session = makeAlternative(session, "Produktivitas berbeda");
+    expect(session.alternatives).toHaveLength(2);
+    expect(session.alternatives[1]?.outputFactors?.[wagonId]).toBeCloseTo(commitment.outputFactor + 0.1);
+    expect(session.alternativeSaveNotice).toBe("");
+
+    session = { ...session, params: { ...session.params, T: session.params.T + 1 } };
+    session = makeAlternative(session, "Durasi takt berbeda");
+    expect(session.alternatives).toHaveLength(3);
+    session = { ...session, params: { ...session.params, wagonConfig: "K3" } };
+    session = makeAlternative(session, "Konfigurasi gerbong berbeda");
+    expect(session.alternatives).toHaveLength(4);
+    session = { ...session, params: { ...session.params, s_min: session.params.s_min + 0.1 } };
+    session = makeAlternative(session, "Ruang kerja berbeda");
+    expect(session.alternatives).toHaveLength(5);
+    session = { ...session, params: { ...session.params, buffer_takt: session.params.buffer_takt + 1 } };
+    session = makeAlternative(session, "Buffer berbeda");
+    expect(session.alternatives).toHaveLength(6);
+  });
+});
+
 describe("gerbang Workshop dan Lanjutan", () => {
   it("mengunci Workshop P0 sampai gerbang lolos", () => {
     const p0 = createSession("workshop", "P0");
@@ -264,6 +301,31 @@ describe("tindakan kendali, metrik, dan ekspor", () => {
     expect(afterTk6.sim!.actions.at(-1)?.code).toBe("TK6");
   });
 
+  it("meringkas sebab-akibat tindakan dan mengulang dari kondisi gangguan yang sama", () => {
+    const started = workshopReady();
+    const g1 = started.sim!.disturbances.find((d) => d.code === "G1")!;
+    const paused = pauseOn(started, g1.cellId);
+    const before = paused.sim!;
+    const applied = applyAction(paused, "TK1a", g1.cellId);
+    const feedback = buildControlFeedback(before, applied.sim!, paused.params);
+    expect(feedback?.reason).toContain("Menambah kapasitas");
+    expect(feedback?.flowEffect).toContain("Sel berikutnya");
+    expect(feedback?.resourceEffect).toContain("Tenaga efektif");
+
+    const withReplay = {
+      ...applied,
+      controlReplay: before,
+      controlFeedback: feedback,
+      controlAttempts: feedback ? [feedback] : [],
+    };
+    const replayed = replayControlPoint(withReplay);
+    expect(replayed.sim).toEqual(before);
+    expect(replayed.sim?.paused).toBe(true);
+    expect(replayed.sim?.triggerCellId).toBe(g1.cellId);
+    expect(replayed.controlAttempts).toHaveLength(1);
+    expect(replayed.controlFeedback).toBeNull();
+  });
+
   it("mencatat metrik R1 sampai R6 dan menyelaraskan layar dengan ekspor", () => {
     let session = workshopReady();
     let guard = 0;
@@ -279,6 +341,7 @@ describe("tindakan kendali, metrik, dan ekspor", () => {
     const metrics = bundleMetrics(finished, session.params);
     expect(metrics.finishDay).toBeGreaterThan(0);
     expect(metrics.plannedDay).toBe(80);
+    expect(metrics.peakWorkers).toBeGreaterThan(0);
     expect(metrics.onTimeRatio).toBeGreaterThanOrEqual(0);
     expect(metrics.onTimeRatio).toBeLessThanOrEqual(1);
     expect(metrics.hokUsed).toBeGreaterThan(0);
@@ -293,6 +356,11 @@ describe("tindakan kendali, metrik, dan ekspor", () => {
       r6: formatNumber(metrics.hokUsed, 2),
     };
     expect(report.metrics?.deviationDays).toBe(metrics.deviationDays);
+    expect(reportText(report)).toContain("Prediksi vs Aktual:");
+    expect(reportText(report)).toContain("Gerbong pembatas aliran:");
+    expect(reportText(report)).not.toContain("Wagon pembatas aliran:");
+    expect(reportText(report)).toContain("Puncak pekerja aktual:");
+    expect(reportCsv(report)).toContain("prediksi_vs_aktual");
     expect(text).toContain(screen.r1);
     expect(text).toContain(screen.r2);
     expect(text).toContain(screen.r6);
