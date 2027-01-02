@@ -7,13 +7,16 @@ import { evaluateMacro } from "../engine/macro";
 import { liveDeviationDays } from "../engine/metrics";
 import { buildReport, formatNumber, reportCsv, reportText } from "../engine/report";
 import {
+  PERSISTED_VIEW_SCHEMA_VERSION,
   advanceOne,
   createV2Session,
   makeAlternative,
+  parsePersistedView,
   replayControlPoint,
   setAutoCascade,
   startExecution,
 } from "../engine/session";
+import type { PersistedView } from "../engine/session";
 import { runReplication } from "../engine/simulate";
 import { buildPlan, minTakt, zoneBalance } from "../engine/takt";
 import type { ActionCode, Mode, ReplicationStats, Session, SimState, WagonConfigId } from "../engine/types";
@@ -49,12 +52,6 @@ import { alignedHistogram, macroTimeline, rangeBar, trainLive, trainPlan, zoneMa
 import { incrementSimulationCount, loadUsageStats, type UsageStats } from "./usageStats";
 
 const STORE = "takt-sim-v2";
-
-interface Persist {
-  session: Session;
-  phase: Phase;
-  pathway: Pathway;
-}
 
 interface View {
   session: Session;
@@ -126,17 +123,17 @@ function hydrateSim(session: Session): Session {
   };
 }
 
-function loadView(): View {
+export function loadView(): View {
   try {
     const raw = localStorage.getItem(STORE);
     if (raw) {
-      const parsed = JSON.parse(raw) as Persist;
-      if (parsed?.session?.params && parsed.session.mode) {
+      const parsed = parsePersistedView(raw);
+      if (parsed) {
         const session = hydrateSim(parsed.session);
         return {
           session,
-          phase: parsed.phase ?? 1,
-          pathway: parsed.pathway ?? pathwayOf(session.scenario),
+          phase: parsed.phase,
+          pathway: parsed.pathway,
           focusWagon: null,
           selectedId: null,
           viewTakt: session.sim?.takt ?? null,
@@ -148,6 +145,7 @@ function loadView(): View {
           replication: null,
         };
       }
+      localStorage.removeItem(STORE);
     }
   } catch {
     /* mulai sesi baru */
@@ -170,7 +168,12 @@ function loadView(): View {
 }
 
 function saveView(view: View): void {
-  const payload: Persist = { session: view.session, phase: view.phase, pathway: view.pathway };
+  const payload: PersistedView = {
+    schemaVersion: PERSISTED_VIEW_SCHEMA_VERSION,
+    session: view.session,
+    phase: view.phase,
+    pathway: view.pathway,
+  };
   localStorage.setItem(STORE, JSON.stringify(payload));
 }
 

@@ -47,6 +47,8 @@ async function requestCounter(action: "get" | "hit", key: "visits" | "simulation
       method: "GET",
       cache: "no-store",
       signal: controller.signal,
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
     });
     if (response.status === 404 && missingIsZero) return 0;
     if (!response.ok) return null;

@@ -1,8 +1,10 @@
-/** Pembangkit yang sama dengan createRng Rusun Takt. Konstanta 0x6d2b79f5. */
+export const RNG_CONSTANT = 0x6d2b79f5;
+
+/** Pembangkit yang sama dengan createRng Rusun Takt. */
 export function createRng(seed: number): () => number {
   let t = seed >>> 0;
   return () => {
-    t += 0x6d2b79f5;
+    t += RNG_CONSTANT;
     let r = Math.imul(t ^ (t >>> 15), 1 | t);
     r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
     return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
@@ -16,4 +18,3 @@ export function rollInt(rng: () => number, min: number, max: number): number {
 }
 
 export const SEED_DEFAULT = 42;
-export const RNG_CONSTANT = 0x6d2b79f5;

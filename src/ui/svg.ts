@@ -38,8 +38,8 @@ export function macroTimeline(macro: MacroResult, params: Params): string {
     <text x="8" y="92" font-size="12" fill="#334155">Selesai &amp; MEP</text>
     ${bar(32, macro.s1.start, macro.s1.finish, "#1f4d3a", `Struktur ${macro.s1.D} hari`)}
     ${bar(76, macro.s2.start, macro.s2.finish, "#2b6cb0", `Penyelesaian ${macro.s2.D} hari`)}
-    <line x1="${handoverX}" y1="24" x2="${handoverX}" y2="118" stroke="#c05621" stroke-dasharray="4 3" stroke-width="2"></line>
-    <text x="${handoverTx}" y="132" fill="#c05621" font-size="11" text-anchor="${handoverAnchor}">Serah terima ${params.handover === "penuh" ? "penuh" : "parsial"}</text>
+    <line x1="${handoverX}" y1="24" x2="${handoverX}" y2="118" stroke="#ad4c1b" stroke-dasharray="4 3" stroke-width="2"></line>
+    <text x="${handoverTx}" y="132" fill="#ad4c1b" font-size="11" text-anchor="${handoverAnchor}">Serah terima ${params.handover === "penuh" ? "penuh" : "parsial"}</text>
     ${deadline}
   </svg>`;
 }
@@ -102,13 +102,13 @@ export function zoneMapLive(sim: SimState, takt: number, crowded: boolean): stri
         const zoneIndex = CYCLES.indexOf(cycle) * ZONES.length + zi;
         const cell = activeCell(sim.cells, zoneIndex, takt);
         const x = 88 + zi * 112;
-        const fill = cell ? (WAGON_COLOR[cell.wagonId] ?? "#cbd5e0") : "#edf2f7";
+        const fill = cell ? (WAGON_COLOR[cell.wagonId] ?? "#5b6675") : "#edf2f7";
         const badge = !cell ? "Tunggu" : cell.technical ? "Rawat" : shortWagonName(cell.wagonName);
         const pulse = sim.triggerCellId && cell?.id === sim.triggerCellId;
         const late = zoneDisrupted(sim, zoneIndex, takt);
         const stripe = crowded && cell && !cell.technical;
         return `<g class="${pulse ? "pulse" : ""}">
-          <rect x="${x}" y="${y}" width="104" height="72" rx="8" fill="${fill}" fill-opacity="${cell ? 0.88 : 1}" stroke="${late ? "#9b2c2c" : "#1f2933"}" stroke-width="${late ? 2.4 : 1}"></rect>
+          <rect x="${x}" y="${y}" width="104" height="72" rx="8" fill="${fill}" stroke="${late ? "#9b2c2c" : "#1f2933"}" stroke-width="${late ? 2.4 : 1}"></rect>
           ${stripe ? `<path d="M${x} ${y + 72} L${x + 104} ${y}" stroke="#1a2332" stroke-opacity="0.25" stroke-width="8"></path>` : ""}
           <text x="${x + 10}" y="${y + 20}" font-size="12" font-weight="700" fill="${cell ? "#fff" : "#1a2332"}">${escapeHtml(ZONE_SHORT[zone])}</text>
           ${late ? `<rect x="${x + 48}" y="${y + 6}" width="50" height="16" rx="8" fill="#fff"></rect><text x="${x + 73}" y="${y + 18}" font-size="9" font-weight="800" fill="#9b2c2c" text-anchor="middle">Terlambat</text>` : ""}
@@ -120,29 +120,6 @@ export function zoneMapLive(sim: SimState, takt: number, crowded: boolean): stri
     })
     .join("");
   return `<svg class="chart zone-map live-map" viewBox="0 0 660 310" role="img" aria-label="Peta zona hidup dengan gerbong aktif">${blocks}</svg>`;
-}
-
-export function histogram(profile: number[], peak: number): string {
-  const n = Math.max(profile.length, 1);
-  const w = Math.max(18, Math.min(28, 640 / n));
-  const max = Math.max(peak, 1);
-  const avg = profile.reduce((a, v) => a + v, 0) / n;
-  const bars = profile
-    .map((v, i) => {
-      const h = (v / max) * 110;
-      const x = 40 + i * w;
-      return `<rect x="${x}" y="${140 - h}" width="${w - 4}" height="${h}" rx="3" fill="#2b6cb0"></rect>`;
-    })
-    .join("");
-  const peakY = 140 - (peak / max) * 110;
-  const avgY = 140 - (avg / max) * 110;
-  return `<svg class="chart" viewBox="0 0 ${40 + n * w + 20} 168" role="img" aria-label="Histogram pekerja per takt">
-    <line x1="36" y1="${peakY}" x2="${40 + n * w}" y2="${peakY}" stroke="#9b2c2c" stroke-dasharray="4 3"></line>
-    <text x="40" y="${peakY - 4}" font-size="11" fill="#9b2c2c">Puncak ${formatNumber(peak, 1)}</text>
-    <line x1="36" y1="${avgY}" x2="${40 + n * w}" y2="${avgY}" stroke="#2f855a" stroke-dasharray="3 3"></line>
-    <text x="${40 + n * w - 90}" y="${avgY - 4}" font-size="11" fill="#2f855a">Rata-rata ${formatNumber(avg, 1)}</text>
-    ${bars}
-  </svg>`;
 }
 
 export function alignedHistogram(profile: number[], peak: number): string {
@@ -181,7 +158,7 @@ export function rangeBar(min: number, mean: number, max: number): string {
   return `<div class="range-block">
     <svg class="chart" viewBox="0 0 320 40" role="img" aria-label="Rentang hasil replikasi">
       <line x1="${x(min)}" y1="20" x2="${x(max)}" y2="20" stroke="#2b6cb0" stroke-width="8" stroke-linecap="round"></line>
-      <circle cx="${x(mean)}" cy="20" r="7" fill="#c05621"></circle>
+      <circle cx="${x(mean)}" cy="20" r="7" fill="#ad4c1b"></circle>
     </svg>
     <p class="range-summary">Min ${formatNumber(min, 0)} · Rata ${formatNumber(mean, 1)} · Maks ${formatNumber(max, 0)}</p>
   </div>`;
@@ -205,7 +182,7 @@ export function trainPlan(
       row += 1;
       const bars = cells
         .map((cell) => {
-          const color = WAGON_COLOR[cell.wagonId] ?? "#718096";
+          const color = WAGON_COLOR[cell.wagonId] ?? "#5b6675";
           const dim = dimmed(focusWagon, cell.wagonId, cell.technical);
           const selected = selectedId === cell.id;
           return `<button class="train-cell ${cell.technical ? "hatch" : ""} ${dim ? "dim" : ""} ${selected ? "selected" : ""}"
@@ -254,7 +231,7 @@ export function trainLive(
       let occupiedUntil = 0;
       const bars = ordered
         .map((cell) => {
-          const color = WAGON_COLOR[cell.wagonId] ?? "#718096";
+          const color = WAGON_COLOR[cell.wagonId] ?? "#5b6675";
           const late = sim.triggerCellId === cell.id;
           const cascade =
             !late &&

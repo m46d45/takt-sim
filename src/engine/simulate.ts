@@ -407,6 +407,7 @@ export function runUntilPause(sim: SimState, params: Params, mode: Mode, limit =
 }
 
 export function runReplication(params: Params, mode: Mode, commitments: Record<string, Commitment> | undefined, count: number): ReplicationStats {
+  count = Number.isFinite(count) ? Math.max(1, Math.ceil(count)) : 1;
   const seeds: number[] = [];
   const finishDays: number[] = [];
   const onTime: number[] = [];

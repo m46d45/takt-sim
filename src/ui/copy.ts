@@ -73,15 +73,15 @@ export const WAGON_PRESETS: { id: WagonConfigId; title: string }[] = [
 ];
 
 export const WAGON_COLOR: Record<string, string> = {
-  bkb: "#c05621",
-  bpt: "#b7791f",
-  bek: "#c05621",
+  bkb: "#ad4c1b",
+  bpt: "#8c5a10",
+  bek: "#ad4c1b",
   besi: "#2b6cb0",
-  cor: "#2f855a",
-  kb: "#c05621",
-  pt: "#b7791f",
-  cure: "#718096",
-  buffer: "#a0aec0",
+  cor: "#28764e",
+  kb: "#ad4c1b",
+  pt: "#8c5a10",
+  cure: "#5b6675",
+  buffer: "#475569",
 };
 
 /** Label pendek batang perawatan beton di papan kereta takt. */

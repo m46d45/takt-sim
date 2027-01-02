@@ -145,6 +145,19 @@ describe("seed dan replikasi", () => {
     expect(rep1.finishDays).toEqual(rep2.finishDays);
     expect(rep1.mean).toBe(rep2.mean);
   });
+
+  it("menjalankan setidaknya satu replikasi saat count nol", () => {
+    const stats = runReplication(defaultParams(), "workshop", undefined, 0);
+    expect(stats.seeds).toEqual([defaultParams().seed]);
+    expect(stats.finishDays).toHaveLength(1);
+    expect([
+      stats.mean,
+      stats.stdev,
+      stats.min,
+      stats.max,
+      stats.onTimeMean,
+    ].every(Number.isFinite)).toBe(true);
+  });
 });
 
 describe("alternatif rencana", () => {

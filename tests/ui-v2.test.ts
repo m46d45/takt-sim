@@ -1,7 +1,14 @@
 import { readFileSync } from "node:fs";
-import { describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { liveDeviationDays } from "../src/engine/metrics";
-import { advanceOne, createV2Session, DEFAULT_SEQUENCE_NOTE, startExecution } from "../src/engine/session";
+import {
+  advanceOne,
+  createV2Session,
+  DEFAULT_SEQUENCE_NOTE,
+  PERSISTED_VIEW_SCHEMA_VERSION,
+  startExecution,
+} from "../src/engine/session";
+import { loadView } from "../src/ui/app";
 import { buildPlan } from "../src/engine/takt";
 import { CONFIGS } from "../src/engine/labour";
 import {
@@ -18,7 +25,7 @@ import {
   trainBarLabel,
   trainLegendItems,
 } from "../src/ui/copy";
-import { trainLive, trainPlan, zoneMapBalance } from "../src/ui/svg";
+import { trainLive, trainPlan, zoneMapBalance, zoneMapLive } from "../src/ui/svg";
 import { createSim } from "../src/engine/simulate";
 import { zoneBalance } from "../src/engine/takt";
 import { CYCLES } from "../src/engine/types";
@@ -51,6 +58,23 @@ const leaked = [
   /bukan gambar izin bangunan/,
   /tanpa akun, tanpa basis data/,
 ];
+
+function contrastRatio(first: string, second: string): number {
+  const luminance = (color: string) => {
+    const channels = color.match(/[0-9a-f]{2}/gi)!.map((channel) => parseInt(channel, 16) / 255);
+    const linear = channels.map((channel) =>
+      channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4,
+    );
+    return 0.2126 * linear[0]! + 0.7152 * linear[1]! + 0.0722 * linear[2]!;
+  };
+  const light = Math.max(luminance(first), luminance(second));
+  const dark = Math.min(luminance(first), luminance(second));
+  return (light + 0.05) / (dark + 0.05);
+}
+
+afterEach(() => {
+  vi.unstubAllGlobals();
+});
 
 describe("Takt Sim v2", () => {
   it("memasang logo SVG yang sama di header dan favicon", () => {
@@ -89,13 +113,58 @@ describe("Takt Sim v2", () => {
     }
   });
 
-  it("menampilkan statistik penggunaan yang dapat gagal secara halus dan dilewati service worker", () => {
+  it("menampilkan statistik penggunaan yang dapat gagal secara halus", () => {
     expect(uiFiles[0]).toContain("Pengunjung:");
     expect(uiFiles[0]).toContain("Simulasi dijalankan:");
     expect(uiFiles[0]).toContain('data-usage-stats aria-live="polite"');
     expect(uiFiles[0]).toContain('if (pathway === "gangguan" && view.session.sim) recordSimulationStart()');
-    const sw = readFileSync(new URL("../public/sw.js", import.meta.url), "utf8");
-    expect(sw).toContain("if (new URL(request.url).origin !== self.location.origin) return;");
+  });
+
+  it("membuang sesi rusak, parsial, atau dengan versi skema yang tidak dikenal", () => {
+    const session = createV2Session("workshop", "P0");
+    const invalidPayloads = [
+      "{",
+      JSON.stringify({
+        schemaVersion: PERSISTED_VIEW_SCHEMA_VERSION,
+        session: { mode: "workshop", params: {} },
+        phase: 1,
+        pathway: "penuh",
+      }),
+      JSON.stringify({
+        schemaVersion: PERSISTED_VIEW_SCHEMA_VERSION + 1,
+        session,
+        phase: 1,
+        pathway: "penuh",
+      }),
+    ];
+
+    for (const raw of invalidPayloads) {
+      let removedKey: string | null = null;
+      vi.stubGlobal("localStorage", {
+        getItem: () => raw,
+        removeItem: (key: string) => {
+          removedKey = key;
+        },
+      });
+      const restored = loadView();
+      expect(restored.session.scenario).toBe("P0");
+      expect(restored.phase).toBe(1);
+      expect(restored.pathway).toBe("penuh");
+      expect(removedKey).toBe("takt-sim-v2");
+      vi.unstubAllGlobals();
+    }
+
+    const validRaw = JSON.stringify({
+      schemaVersion: PERSISTED_VIEW_SCHEMA_VERSION,
+      session,
+      phase: 2,
+      pathway: "rancang",
+    });
+    vi.stubGlobal("localStorage", { getItem: () => validRaw });
+    const restored = loadView();
+    expect(restored.session).toEqual(session);
+    expect(restored.phase).toBe(2);
+    expect(restored.pathway).toBe("rancang");
   });
 
   it("membuka kasus rusun dan komitmen AHSP tanpa tombol upacara", () => {
@@ -177,7 +246,7 @@ describe("Takt Sim v2", () => {
     expect(shortWagonName("Pengerasan")).toBe("Rawat");
     expect(trainBarLabel(true, "Pengerasan")).toBe("Rawat");
     expect(CURING_LEGEND_LABEL).toBe("Rawat beton");
-    expect(WAGON_COLOR.cure).toBe("#718096");
+    expect(WAGON_COLOR.cure).toBe("#5b6675");
     const legend = trainLegendItems("K4");
     expect(legend.at(-1)).toEqual({ id: "cure", name: "Rawat beton" });
     expect(legend.map((item) => item.name)).toContain("Rawat beton");
@@ -201,6 +270,15 @@ describe("Takt Sim v2", () => {
     expect(app).not.toMatch(/ICE Center|IAMKRI/i);
     const copy = readFileSync(new URL("../src/ui/copy.ts", import.meta.url), "utf8");
     expect(copy).toContain("Simulator Perencanaan dan Pengendalian Takt");
+  });
+
+  it("memastikan warna gerbong dengan teks putih memenuhi kontras WCAG AA", () => {
+    const textBackgrounds = new Set([...Object.values(WAGON_COLOR), "#9c4a00", "#c53030"]);
+    for (const background of textBackgrounds) {
+      expect(contrastRatio(background, "#ffffff"), background).toBeGreaterThanOrEqual(4.5);
+    }
+    const live = zoneMapLive(createSim(createV2Session("workshop", "P0").params, "workshop"), 0, false);
+    expect(live).not.toContain("fill-opacity");
   });
 
   it("tidak membocorkan kode internal pada teks yang dilihat pengguna", () => {

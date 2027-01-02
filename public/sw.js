@@ -1,4 +1,10 @@
-const CACHE = "takt-sim-v4";
+const CACHE = "takt-sim-v5";
+
+async function cacheResponse(request, response) {
+  if (!response.ok) return;
+  const cache = await caches.open(CACHE);
+  await cache.put(request, response.clone());
+}
 
 self.addEventListener("install", (event) => {
   event.waitUntil(
@@ -22,18 +28,34 @@ self.addEventListener("fetch", (event) => {
   const request = event.request;
   if (request.method !== "GET") return;
   if (new URL(request.url).origin !== self.location.origin) return;
-  event.respondWith(
-    caches.match(request).then((cached) => {
-      const fetched = fetch(request)
-        .then((response) => {
-          if (response.ok) {
-            const copy = response.clone();
-            caches.open(CACHE).then((cache) => cache.put(request, copy));
+  const url = new URL(request.url);
+  const isDocument = request.mode === "navigate" || url.pathname.endsWith("/index.html");
+  if (isDocument) {
+    event.respondWith(
+      fetch(request)
+        .then(async (response) => {
+          try {
+            await cacheResponse(request, response);
+          } catch (error) {
+            console.error("Takt Sim cache write failed:", error);
           }
           return response;
         })
-        .catch(() => cached || caches.match("./index.html"));
-      return cached || fetched;
+        .catch(async () => (await caches.match(request)) || (await caches.match("./index.html"))),
+    );
+    return;
+  }
+  event.respondWith(
+    caches.match(request).then((cached) => {
+      if (cached) return cached;
+      return fetch(request).then(async (response) => {
+        try {
+          await cacheResponse(request, response);
+        } catch (error) {
+          console.error("Takt Sim cache write failed:", error);
+        }
+        return response;
+      });
     }),
   );
 });

@@ -8,11 +8,6 @@ export function durationSystem(W: number, Z: number, T: number): number {
   return (W + Z - 1) * T;
 }
 
-/** M2 */
-export function taktFromDeadline(D: number, W: number, Z: number): number {
-  return D / (W + Z - 1);
-}
-
 /** M3: selesai zona z (z mulai dari 1). */
 export function finishZone(start: number, z: number, W: number, T: number): number {
   return start + (z + W - 1) * T;

@@ -111,4 +111,35 @@ describe("statistik penggunaan", () => {
     await expect(mixedMod.loadUsageStats()).resolves.toEqual({ visits: null, simulations: 0 });
     await expect(mixedMod.incrementSimulationCount()).resolves.toBeNull();
   });
+
+  it("menghilangkan kredensial dan referrer, lalu membatalkan fetch yang melewati timeout", async () => {
+    vi.stubEnv("MODE", "production");
+    vi.stubGlobal("sessionStorage", createMemoryStorage());
+    vi.useFakeTimers();
+    let signal: AbortSignal | undefined;
+    const fetchMock = vi.fn((_input: RequestInfo | URL, init?: RequestInit) => {
+      signal = init?.signal ?? undefined;
+      return new Promise<Response>((_resolve, reject) => {
+        signal?.addEventListener("abort", () => reject(new DOMException("Aborted", "AbortError")), { once: true });
+      });
+    });
+    vi.stubGlobal("fetch", fetchMock);
+
+    vi.resetModules();
+    const usageStats = await import("../src/ui/usageStats");
+    const request = usageStats.incrementSimulationCount();
+    const options = fetchMock.mock.calls[0]?.[1];
+    expect(String(fetchMock.mock.calls[0]?.[0])).toBe(
+      "https://abacus.jasoncameron.dev/hit/takt-sim-m46d45/simulations",
+    );
+    expect(options).toMatchObject({
+      credentials: "omit",
+      referrerPolicy: "no-referrer",
+      method: "GET",
+      cache: "no-store",
+    });
+    await vi.advanceTimersByTimeAsync(5000);
+    await expect(request).resolves.toBeNull();
+    expect(signal?.aborted).toBe(true);
+  });
 });
